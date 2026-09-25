@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Code Comment Filter</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+            padding: 2rem;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            text-align: center;
+            margin-bottom: 2rem;
+            color: #f97316;
+        }
+        
+        .description {
+            text-align: center;
+            margin-bottom: 2rem;
+            color: #aaa;
+        }
+        
+        .editors {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+        
+        @media (max-width: 768px) {
+            .editors {
+                grid-template-columns: 1fr;
+            }
+        }
+        
+        textarea {
+            width: 100%;
+            height: 500px;
+            background: #16213e;
+            border: 1px solid #0f3460;
+            border-radius: 8px;
+            color: #eee;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            padding: 1rem;
+            resize: vertical;
+        }
+        
+        textarea:focus {
+            outline: none;
+            border-color: #f97316;
+        }
+        
+        .label {
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+            color: #f97316;
+        }
+        
+        .buttons {
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+        
+        button {
+            padding: 0.75rem 2rem;
+            border: none;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.1s, opacity 0.2s;
+        }
+        
+        button:hover {
+            opacity: 0.9;
+            transform: translateY(-1px);
+        }
+        
+        button:active {
+            transform: translateY(0);
+        }
+        
+        .filter-btn {
+            background: #f97316;
+            color: white;
+        }
+        
+        .copy-btn {
+            background: #22c55e;
+            color: white;
+        }
+        
+        .clear-btn {
+            background: #ef4444;
+            color: white;
+        }
+        
+        .stats {
+            text-align: center;
+            color: #aaa;
+            margin-top: 1rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Code Comment Filter</h1>
+        <p class="description">Paste your code below. Click filter to remove lines starting with <code>//</code> comments.</p>
+        
+        <div class="editors">
+            <div>
+                <div class="label">Input (paste your code here)</div>
+                <textarea id="input" placeholder="Paste your code here..."></textarea>
+            </div>
+            <div>
+                <div class="label">Output (filtered code)</div>
+                <textarea id="output" placeholder="Filtered code will appear here..." readonly></textarea>
+            </div>
+        </div>
+        
+        <div class="buttons">
+            <button class="filter-btn" onclick="filterCode()">Filter Comments</button>
+            <button class="copy-btn" onclick="copyOutput()">Copy Output</button>
+            <button class="clear-btn" onclick="clearAll()">Clear All</button>
+        </div>
+        
+        <div class="stats" id="stats"></div>
+    </div>
+    
+    <script>
+        function filterCode() {
+            const input = document.getElementById('input').value;
+            const lines = input.split('\n');
+            const filteredLines = [];
+            let removedCount = 0;
+            
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (trimmed.startsWith('//')) {
+                    removedCount++;
+                    continue;
+                }
+                filteredLines.push(line);
+            }
+            
+            const output = filteredLines.join('\n');
+            document.getElementById('output').value = output;
+            document.getElementById('stats').textContent = 
+                `Removed ${removedCount} comment line(s). ${filteredLines.length} line(s) remaining.`;
+        }
+        
+        function copyOutput() {
+            const output = document.getElementById('output');
+            if (output.value) {
+                output.select();
+                document.execCommand('copy');
+                alert('Copied to clipboard!');
+            }
+        }
+        
+        function clearAll() {
+            document.getElementById('input').value = '';
+            document.getElementById('output').value = '';
+            document.getElementById('stats').textContent = '';
+        }
+    </script>
+</body>
+</html>
