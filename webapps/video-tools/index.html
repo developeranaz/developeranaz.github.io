@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Precise Cutter</title>
+<style>
+:root{--bg:#10131a;--card:#1b2030;--fg:#eef1f7;--mut:#8b94a8;--acc:#4f8cff;--st:#2fbf71;--en:#ff6b57;--bd:#2c344a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding:12px;max-width:760px;margin:auto}
+h1{font-size:22px;margin:6px 0 2px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:12px}
+video{width:100%;max-height:42vh;background:#000;border-radius:10px}
+input[type=file]{width:100%;padding:14px;font-size:16px;background:#0c0f16;border:2px dashed var(--bd);border-radius:10px;color:var(--fg)}
+button{font:inherit;color:var(--fg);background:#2a3250;border:1px solid var(--bd);border-radius:12px;min-height:58px;font-weight:600;font-size:17px;touch-action:manipulation}
+button:active{background:var(--acc)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.tab{min-height:64px;text-align:center;line-height:1.2}
+.tab small{display:block;font-weight:400;color:var(--mut);font-family:monospace;font-size:14px}
+.tab.s.on{border-color:var(--st);background:#173a29}
+.tab.e.on{border-color:var(--en);background:#40211c}
+.time{width:100%;font:700 34px/1.2 monospace;text-align:center;background:#0c0f16;color:var(--fg);border:2px solid var(--bd);border-radius:12px;padding:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.lbl{color:var(--mut);font-size:13px;margin:12px 0 4px}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+select{font:inherit;padding:10px;border-radius:10px;background:#0c0f16;color:var(--fg);border:1px solid var(--bd)}
+pre{white-space:pre-wrap;word-break:break-all;background:#0c0f16;border:1px solid var(--bd);border-radius:10px;padding:12px;font-size:15px;margin:8px 0;user-select:all}
+.sum{font-family:monospace;color:var(--mut);font-size:14px}
+.warn{color:#ffc857;font-size:13px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>✂️ Precise Cutter</h1>
+<div class="sub">Frame-accurate cut points. Your video stays on your device (not uploaded). You only get an ffmpeg command.</div>
+
+<div class="card">
+  <input id="file" type="file" accept="video/*,audio/*">
+  <div id="msg" class="warn"></div>
+</div>
+
+<div id="app" class="hide">
+  <div class="card">
+    <video id="v" controls playsinline preload="auto"></video>
+    <div class="row" style="margin-top:8px">
+      <span class="sub" style="margin:0">Frame rate for frame-step:</span>
+      <select id="fps">
+        <option value="23.976">23.976</option><option value="24">24</option><option value="25">25</option>
+        <option value="29.97">29.97</option><option value="30" selected>30</option>
+        <option value="50">50</option><option value="59.94">59.94</option><option value="60">60</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="tab s on" id="tabS">START<small id="tsS">not set</small></button>
+      <button class="tab e" id="tabE">END<small id="tsE">not set</small></button>
+    </div>
+
+    <input class="time" id="t" inputmode="decimal" autocomplete="off" aria-label="Time">
+    <div class="sub" style="text-align:center;margin:4px 0 0">Type like 1:23.456 or 83.456 then press Enter / tap away</div>
+
+    <div class="lbl">Full range</div>
+    <input type="range" id="coarse" min="0" max="1000" step="1" value="0">
+    <div class="lbl">Fine slider (±5 seconds around current point)</div>
+    <input type="range" id="fine" min="0" max="10000" step="1" value="5000">
+
+    <div class="lbl">Step back / forward</div>
+    <div class="grid">
+      <button data-d="-60000">◀◀ −1 min</button><button data-d="60000">+1 min ▶▶</button>
+      <button data-d="-10000">◀◀ −10 s</button><button data-d="10000">+10 s ▶▶</button>
+      <button data-d="-1000">◀ −1 s</button><button data-d="1000">+1 s ▶</button>
+      <button data-d="-100">◀ −0.1 s</button><button data-d="100">+0.1 s ▶</button>
+      <button data-d="-10">◀ −0.01 s</button><button data-d="10">+0.01 s ▶</button>
+      <button data-d="-1">◀ −1 ms</button><button data-d="1">+1 ms ▶</button>
+      <button data-f="-1">◀ −1 frame</button><button data-f="1">+1 frame ▶</button>
+    </div>
+
+    <div class="lbl">Check by ear / eye</div>
+    <div class="grid">
+      <button id="pAround">▶ Play 2 s from here</button>
+      <button id="pBefore">▶ Play 2 s before here</button>
+      <button id="useCur">📍 Use video's current position</button>
+      <button id="pSeg">▶ Preview full cut</button>
+    </div>
+  </div>
+
+  <div class="card hide" id="out">
+    <div class="sum" id="sum"></div>
+    <div class="row" style="margin:8px 0">
+      <label><input type="radio" name="mode" value="acc" checked> Accurate (re-encode)</label>
+      <label><input type="radio" name="mode" value="copy"> Fast copy</label>
+    </div>
+    <div id="copyWarn" class="warn hide">Fast copy cannot cut exactly: it snaps to keyframes, so the start can be off by seconds.</div>
+    <pre id="cmd"></pre>
+    <button id="copy" style="width:100%">📋 Copy command</button>
+    <div class="sub" style="margin-top:8px">Run it in the folder containing the original file (e.g. Termux on Android, or any PC terminal).</div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const v=$('v');
+let name='video.mp4', dur=0;           // dur in ms
+let val={s:0,e:0}, set={s:false,e:false}, cur='s', fineC=0, stopRaf=null;
+
+const clamp=x=>Math.max(0,Math.min(dur,Math.round(x)));
+function fmt(ms){
+  ms=Math.round(ms);
+  const h=Math.floor(ms/3600000), m=Math.floor(ms%3600000/60000), s=Math.floor(ms%60000/1000), r=ms%1000;
+  const p=(n,l)=>String(n).padStart(l,'0');
+  return `${p(h,2)}:${p(m,2)}:${p(s,2)}.${p(r,3)}`;
+}
+function parse(str){
+  str=str.trim().replace(',','.');
+  if(!str||/[^0-9:.]/.test(str))return null;
+  const parts=str.split(':');
+  if(parts.length>3)return null;
+  let sec=0;
+  for(const p of parts){ if(p===''||isNaN(p))return null; sec=sec*60+parseFloat(p); }
+  return Math.round(sec*1000);
+}
+function seek(ms){ v.pause(); v.currentTime=ms/1000; }
+
+function render(recenter=true){
+  const x=val[cur];
+  $('t').value=fmt(x);
+  $('coarse').value=x;
+  if(recenter){
+    fineC=x;
+    const f=$('fine'); f.min=fineC-5000; f.max=fineC+5000; f.value=x;
+  }
+  $('tsS').textContent=set.s?fmt(val.s):'not set';
+  $('tsE').textContent=set.e?fmt(val.e):'not set';
+  $('tabS').classList.toggle('on',cur==='s');
+  $('tabE').classList.toggle('on',cur==='e');
+  output();
+}
+function setVal(ms,recenter=true,doSeek=true){
+  val[cur]=clamp(ms); set[cur]=true;
+  render(recenter);
+  if(doSeek) seek(val[cur]);
+}
+function q(s){return '"'+s.replace(/"/g,'\\"')+'"';}
+function output(){
+  const ok=set.s&&set.e&&val.e>val.s;
+  $('out').classList.toggle('hide',!ok);
+  if(!ok)return;
+  const S=fmt(val.s),E=fmt(val.e),D=fmt(val.e-val.s);
+  const dot=name.lastIndexOf('.');
+  const base=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):'.mp4';
+  const outName=q(base+'_cut'+ext);
+  const mode=document.querySelector('input[name=mode]:checked').value;
+  $('copyWarn').classList.toggle('hide',mode!=='copy');
+  $('sum').textContent=`Start ${S}\nEnd   ${E}\nLength ${D}`;
+  $('sum').style.whiteSpace='pre';
+  $('cmd').textContent = mode==='acc'
+   ? `ffmpeg -i ${q(name)} -ss ${S} -to ${E} -c:v libx264 -preset slow -crf 17 -c:a aac -b:a 192k ${outName}`
+   : `ffmpeg -ss ${S} -to ${E} -i ${q(name)} -c copy -avoid_negative_ts make_zero ${outName}`;
+}
+
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0]; if(!f)return;
+  name=f.name; $('msg').textContent='Loading…';
+  if(v.src) URL.revokeObjectURL(v.src);
+  v.src=URL.createObjectURL(f);
+  set={s:false,e:false};
+});
+v.addEventListener('loadedmetadata',()=>{
+  dur=Math.round(v.duration*1000);
+  if(!isFinite(dur)||dur<=0){$('msg').textContent='Could not read duration.';return;}
+  $('msg').textContent=`Loaded: ${name} (${fmt(dur)})`;
+  $('app').classList.remove('hide');
+  ['coarse'].forEach(i=>{$(i).max=dur});
+  val={s:0,e:dur}; set={s:false,e:false}; cur='s'; render();
+});
+v.addEventListener('error',()=>{$('msg').textContent='This browser cannot play this file (codec unsupported). Try Chrome, or another file.';});
+
+$('tabS').onclick=()=>{cur='s';if(set.s)seek(val.s);render()};
+$('tabE').onclick=()=>{cur='e';if(set.e)seek(val.e);render()};
+$('coarse').addEventListener('input',e=>setVal(+e.target.value,true));
+$('fine').addEventListener('input',e=>setVal(+e.target.value,false));
+$('fine').addEventListener('change',()=>render(true));
+const commit=()=>{const p=parse($('t').value); if(p===null){render(false);return;} setVal(p,true);};
+$('t').addEventListener('change',commit);
+$('t').addEventListener('keydown',e=>{if(e.key==='Enter'){commit();e.target.blur();}});
+
+document.querySelectorAll('button[data-d]').forEach(b=>b.onclick=()=>setVal(val[cur]+ +b.dataset.d));
+document.querySelectorAll('button[data-f]').forEach(b=>b.onclick=()=>{
+  const fr=1000/parseFloat($('fps').value);
+  const x=val[cur]+ +b.dataset.f*fr;
+  setVal(Math.round(x));
+});
+
+function playRange(a,b){
+  cancelAnimationFrame(stopRaf);
+  a=clamp(a); b=clamp(b);
+  v.currentTime=a/1000; v.play();
+  const tick=()=>{ if(v.currentTime*1000>=b||v.paused){v.pause();return;} stopRaf=requestAnimationFrame(tick); };
+  stopRaf=requestAnimationFrame(tick);
+}
+$('pAround').onclick=()=>playRange(val[cur],val[cur]+2000);
+$('pBefore').onclick=()=>playRange(val[cur]-2000,val[cur]);
+$('pSeg').onclick=()=>{ if(set.s&&set.e&&val.e>val.s) playRange(val.s,val.e); else alert('Set both start and end first.'); };
+$('useCur').onclick=()=>setVal(Math.round(v.currentTime*1000),true,false);
+
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange=output);
+$('copy').onclick=async()=>{
+  const t=$('cmd').textContent;
+  try{await navigator.clipboard.writeText(t);}catch{
+    const r=document.createRange();r.selectNodeContents($('cmd'));const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('copy');
+  }
+  $('copy').textContent='✅ Copied';setTimeout(()=>$('copy').textContent='📋 Copy command',1500);
+};
+</script>
+</body>
+</html>
