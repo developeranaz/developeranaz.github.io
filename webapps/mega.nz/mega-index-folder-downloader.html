@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder Downloader</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#6a737d;--ac:#2563eb;--bd:#dde1e6}
+@media(prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b2026;--tx:#e8eaed;--mu:#9aa4af;--ac:#4c8dff;--bd:#2d343c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:20px;margin-bottom:16px}
+h1{font-size:24px;margin:0 0 4px}
+p{color:var(--mu);margin:0 0 12px}
+input{width:100%;padding:12px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font-size:15px}
+button{margin-top:12px;width:100%;padding:12px;border:0;border-radius:8px;background:var(--ac);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+#msg{margin-top:10px;font-size:14px}
+.err{color:#d93025}.ok{color:#188038}
+.ad{min-height:90px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--bd);border-radius:8px;color:var(--mu);font-size:13px;margin-bottom:16px}
+ol{color:var(--mu);padding-left:20px;margin:0}
+</style>
+</head>
+<body>
+<main>
+  <div class="ad"><!-- AD SLOT TOP: paste your ad code here -->Ad space</div>
+
+  <div class="card">
+    <h1>Folder Downloader</h1>
+    <p>Paste your folder link. You get a .bat file that downloads every file with the exact folder structure.</p>
+    <input id="url" type="url" placeholder="https://your-worker.workers.dev/p/XXXX/YYYY" autocomplete="off">
+    <button id="go">Create BAT file</button>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card">
+    <ol>
+      <li>Paste the link and click Create BAT file.</li>
+      <li>Open the downloaded .bat file (double-click). If Windows shows a warning, choose More info, then Run anyway.</li>
+      <li>The first run sets up the downloader once in a hidden folder. Later runs reuse it.</li>
+      <li>Optionally type a speed limit in MB/s, or press Enter for maximum speed.</li>
+      <li>Files are saved in <b>Downloads\Mega Index Cloudflare\(folder name)</b> with the same folders as the server.</li>
+    </ol>
+  </div>
+
+  <div class="ad"><!-- AD SLOT BOTTOM -->Ad space</div>
+</main>
+
+<script type="text/plain" id="ps">
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$RootUrl='__URL__'
+$Base=Join-Path (Join-Path $env:USERPROFILE 'Downloads') 'Mega Index Cloudflare'
+$Work=Join-Path $Base '.downloader'
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+attrib +h "$Work" | Out-Null
+$aria=Join-Path $Work 'aria2c.exe'
+
+if(-not (Test-Path -LiteralPath $aria)){
+  Write-Host 'Setting up aria2 (official release from GitHub), one time only...'
+  $arch= if([Environment]::Is64BitOperatingSystem){'win-64bit'}else{'win-32bit'}
+  $zurl=$null
+  try{
+    $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/aria2/aria2/releases/latest' -Headers @{'User-Agent'='FolderDL'}
+    $zurl=($rel.assets | Where-Object {$_.name -like "*$arch*.zip"} | Select-Object -First 1).browser_download_url
+  }catch{}
+  if(-not $zurl){$zurl="https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-$arch-build1.zip"}
+  $zip=Join-Path $Work 'aria2.zip'
+  Invoke-WebRequest -Uri $zurl -OutFile $zip -UseBasicParsing
+  $tmp=Join-Path $Work 'tmp'
+  Expand-Archive -Path $zip -DestinationPath $tmp -Force
+  $exe=Get-ChildItem -Path $tmp -Filter aria2c.exe -Recurse | Select-Object -First 1
+  if(-not $exe){throw 'aria2 setup failed'}
+  Copy-Item -LiteralPath $exe.FullName -Destination $aria -Force
+  Remove-Item $tmp -Recurse -Force
+  Remove-Item $zip -Force
+  if(-not (Test-Path -LiteralPath $aria)){throw 'aria2 setup failed'}
+}
+
+$script:files=New-Object System.Collections.ArrayList
+$script:dirs=New-Object System.Collections.ArrayList
+$script:seen=@{}
+function Clean($s){ ($s -replace '[\\/:*?"<>|]','_').Trim().TrimEnd('.') }
+
+function Crawl($url,$rel){
+  if($script:seen.ContainsKey($url)){return}
+  $script:seen[$url]=1
+  Write-Host ('Scanning /'+$rel)
+  $base=[uri]$url
+  $html=(Invoke-WebRequest -Uri $url -UseBasicParsing).Content
+  $rx=[regex]'(?is)<a\b[^>]*?href\s*=\s*["'']([^"'']+)["''][^>]*>(.*?)</a>'
+  $pos=0
+  foreach($m in $rx.Matches($html)){
+    $pre=$html.Substring($pos,$m.Index-$pos); $pos=$m.Index+$m.Length
+    $href=[Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+    $label=([regex]::Replace($m.Groups[2].Value,'<[^>]+>','')).Trim()
+    $abs=(New-Object System.Uri($base,$href)).AbsoluteUri
+    $isFile=($abs -match '/download/')
+    $isDir=((-not $isFile) -and ($label -match '^Open$'))
+    if(-not ($isFile -or $isDir)){continue}
+    $txt=[Net.WebUtility]::HtmlDecode([regex]::Replace($pre,'<[^>]+>',"`n"))
+    $lines=@($txt -split "`n" | ForEach-Object {$_.Trim()} | Where-Object {$_})
+    $name=$null
+    for($k=$lines.Count-1;$k -ge [Math]::Max(0,$lines.Count-4);$k--){
+      if($lines[$k] -match '^(File|Folder)\b'){ if($k -gt 0){$name=$lines[$k-1]}; break }
+      if($lines[$k] -match '^(.+?)\s+(File|Folder)\b'){ $name=$Matches[1]; break }
+    }
+    if(-not $name){ $name=($abs.Split('?')[0].Split('/')[-1]) }
+    $name=Clean $name
+    if($rel){$path="$rel/$name"}else{$path=$name}
+    if($isFile){ [void]$script:files.Add(@{url=$abs;path=$path}) }
+    else { [void]$script:dirs.Add($path); Crawl $abs $path }
+  }
+}
+
+$rootHtml=(Invoke-WebRequest -Uri $RootUrl -UseBasicParsing).Content
+$rtxt=[Net.WebUtility]::HtmlDecode([regex]::Replace($rootHtml,'<[^>]+>',"`n"))
+$rl=@($rtxt -split "`n" | ForEach-Object {$_.Trim()} | Where-Object {$_})
+$rootName=$null
+for($k=1;$k -lt $rl.Count;$k++){ if($rl[$k] -like 'Select all in this folder*'){ $rootName=Clean $rl[$k-1]; break } }
+if(-not $rootName){ $rootName=Clean ($RootUrl.TrimEnd('/').Split('?')[0].Split('/')[-1]) }
+
+Crawl $RootUrl ''
+if($files.Count -eq 0){
+  Write-Host 'No files were found at this link. Check the link and try again.'
+  return
+}
+Write-Host ('Found '+$files.Count+' files in '+($dirs.Count+1)+' folders.')
+
+$sp=Read-Host 'Max speed in MB/s (press Enter for maximum)'
+$limit='0'; $num=0.0
+if([double]::TryParse($sp,[ref]$num) -and $num -gt 0){ $limit=[string]([int]($num*1024))+'K' }
+
+$dest=Join-Path $Base $rootName
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+foreach($dd in $dirs){ New-Item -ItemType Directory -Force -Path (Join-Path $dest $dd) | Out-Null }
+
+$list=Join-Path $Work 'list.txt'
+$out=New-Object System.Collections.ArrayList
+foreach($f in $files){ [void]$out.Add($f.url); [void]$out.Add(' out='+$f.path) }
+[IO.File]::WriteAllLines($list,[string[]]$out,(New-Object Text.UTF8Encoding($false)))
+
+& $aria -i $list -d $dest -j 4 -x 8 -s 8 -k 1M -c --auto-file-renaming=false --allow-overwrite=true "--max-overall-download-limit=$limit" --summary-interval=0 --console-log-level=warn
+Write-Host ''
+Write-Host ('Done. Saved to: '+$dest)
+Start-Process explorer.exe $dest
+</script>
+
+<script>
+// Set to your worker host to reject other links (leave '' to allow any https link)
+const ALLOWED_HOST = 'evo-megaindex.rerun-improve-mace.workers.dev';
+
+const $ = id => document.getElementById(id);
+function say(t, cls){ const m=$('msg'); m.textContent=t; m.className=cls||''; }
+
+$('go').onclick = () => {
+  const raw = $('url').value.trim();
+  let u;
+  try { u = new URL(raw); } catch { return say('Please paste a valid link.', 'err'); }
+  if (u.protocol !== 'https:') return say('Link must start with https://', 'err');
+  if (ALLOWED_HOST && u.hostname !== ALLOWED_HOST) return say('This link is not supported.', 'err');
+  if (/['"\r\n]/.test(u.href)) return say('Invalid characters in link.', 'err');
+
+  const ps = $('ps').textContent.replace('__URL__', () => u.href);
+  const head = [
+    '@echo off',
+    'setlocal',
+    'title Folder Downloader',
+    'set "SELF=%~f0"',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:SELF); $i=$t.LastIndexOf(\'::PS_\'+\'BEGIN\'); Invoke-Expression $t.Substring($i+10)"',
+    'echo.',
+    'pause',
+    'exit /b',
+    '::PS_BEGIN'
+  ].join('\r\n');
+  const body = head + '\r\n' + ps.replace(/\r?\n/g, '\r\n');
+
+  const blob = new Blob([body], { type: 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Download-Folder.bat';
+  document.body.appendChild(a); a.click(); a.remove();
+  say('Done. Open Download-Folder.bat to start.', 'ok');
+};
+</script>
+</body>
+</html>
