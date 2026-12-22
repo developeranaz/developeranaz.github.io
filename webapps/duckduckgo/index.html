@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DuckDuckGo Email Protection</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #1a1d27;
+      --card-border: #2a2f3d;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #de5833;
+      --accent-hover: #c94825;
+      --blue: #3969ef;
+      --blue-hover: #2b56d6;
+      --green: #10b981;
+      --red: #ef4444;
+      --input-bg: #11131a;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      line-height: 1.5;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      font-size: 1.15rem;
+      margin: 0;
+      font-weight: 700;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin: 2px 0 0;
+    }
+
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+
+    .input-group {
+      display: flex;
+      align-items: center;
+      background: var(--input-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+
+    .input-group:focus-within {
+      border-color: var(--blue);
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="url"] {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 12px 14px;
+      font-size: 1rem;
+      outline: none;
+    }
+
+    .input-suffix {
+      padding: 0 14px 0 4px;
+      color: var(--muted);
+      font-size: 0.95rem;
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .standalone-input {
+      width: 100%;
+      background: var(--input-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      color: var(--text);
+      padding: 12px 14px;
+      font-size: 0.95rem;
+      outline: none;
+      margin-bottom: 14px;
+    }
+
+    .standalone-input:focus {
+      border-color: var(--blue);
+    }
+
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--blue);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--blue-hover);
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: #252a38;
+      color: var(--text);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #303647;
+    }
+
+    .btn-danger {
+      background: transparent;
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.12);
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .address-box {
+      background: var(--input-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+
+    .address-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .address-value-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .address-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.95rem;
+      word-break: break-all;
+      color: var(--text);
+    }
+
+    .copy-btn {
+      width: auto;
+      padding: 7px 12px;
+      font-size: 0.82rem;
+      border-radius: 8px;
+      background: #252a38;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .copy-btn:hover {
+      background: #343b4e;
+    }
+
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      display: none;
+    }
+
+    .status.show {
+      display: block;
+    }
+
+    .status.error {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+    }
+
+    .status.success {
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #a7f3d0;
+    }
+
+    .status.info {
+      background: rgba(57, 105, 239, 0.14);
+      border: 1px solid rgba(57, 105, 239, 0.35);
+      color: #bfdbfe;
+    }
+
+    details {
+      margin-top: 18px;
+      border-top: 1px solid var(--card-border);
+      padding-top: 14px;
+    }
+
+    summary {
+      cursor: pointer;
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    summary:hover {
+      color: var(--text);
+    }
+
+    .details-body {
+      margin-top: 12px;
+    }
+
+    .hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin: 6px 0 12px;
+    }
+
+    .history-list {
+      list-style: none;
+      padding: 0;
+      margin: 8px 0 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--input-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      margin-left: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="header">
+        <div class="logo" aria-hidden="true">🦆</div>
+        <div>
+          <h1>Email Protection</h1>
+          <p class="subtitle">Compact @duck.com Alias Generator</p>
+        </div>
+        <span id="cookieBadge" class="pill hidden">Saved in Cookies</span>
+      </div>
+
+      <!-- STEP 1: Enter @duck.com username -->
+      <section id="stepUsername">
+        <form id="usernameForm">
+          <label for="usernameInput">Your DuckDuckGo Email</label>
+          <div class="input-group">
+            <input
+              id="usernameInput"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="username"
+              required
+            />
+            <span class="input-suffix">@duck.com</span>
+          </div>
+          <button type="submit" id="sendCodeBtn" class="btn-primary">
+            Send Login Passphrase
+          </button>
+        </form>
+      </section>
+
+      <!-- STEP 2: Enter catchphrase / passphrase from email -->
+      <section id="stepOtp" class="hidden">
+        <form id="otpForm">
+          <label for="otpInput">
+            Enter Catchphrase sent to your forwarding email
+          </label>
+          <input
+            id="otpInput"
+            class="standalone-input"
+            type="text"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="word1 word2 word3 word4"
+            required
+          />
+          <button type="submit" id="verifyOtpBtn" class="btn-primary">
+            Verify &amp; Sign In
+          </button>
+          <div class="btn-row">
+            <button type="button" id="resendOtpBtn" class="btn-secondary">
+              Resend Email
+            </button>
+            <button type="button" id="backToUserBtn" class="btn-secondary">
+              Change User
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- STEP 3: Authenticated Dashboard -->
+      <section id="dashboardSection" class="hidden">
+        <div class="address-box">
+          <div class="address-label">Personal Duck Address</div>
+          <div class="address-value-row">
+            <span id="personalAddress" class="address-value"></span>
+            <button type="button" class="copy-btn" data-copy="personalAddress">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="address-box">
+          <div class="address-label">Private Duck Address (Tracker-Free)</div>
+          <div class="address-value-row">
+            <span id="privateAddress" class="address-value">Loading...</span>
+            <button type="button" class="copy-btn" data-copy="privateAddress">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <button type="button" id="generateAliasBtn" class="btn-accent">
+          Generate New Private Address
+        </button>
+
+        <div class="btn-row">
+          <button type="button" id="refreshDashBtn" class="btn-secondary">
+            Refresh
+          </button>
+          <button type="button" id="logoutBtn" class="btn-danger">
+            Sign Out
+          </button>
+        </div>
+
+        <details id="historyDetails" class="hidden">
+          <summary>Recent Generated Aliases</summary>
+          <ul id="historyList" class="history-list"></ul>
+        </details>
+      </section>
+
+      <div id="statusBox" class="status" role="status" aria-live="polite"></div>
+
+      <!-- Manual Token Login (fallback if user already has token) -->
+      <details id="manualTokenDetails">
+        <summary>Already have an access token?</summary>
+        <div class="details-body">
+          <p class="hint">
+            If you already extracted your <code>userName</code> and
+            <code>token</code> (access_token), save them directly into cookies:
+          </p>
+          <form id="manualTokenForm">
+            <label for="manualUserInput">Username (without @duck.com)</label>
+            <input
+              id="manualUserInput"
+              class="standalone-input"
+              type="text"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="username"
+              required
+            />
+            <label for="manualTokenInput">Bearer Access Token</label>
+            <input
+              id="manualTokenInput"
+              class="standalone-input"
+              type="password"
+              placeholder="Paste access_token"
+              required
+            />
+            <button type="submit" class="btn-secondary">
+              Save Token to Cookies
+            </button>
+          </form>
+        </div>
+      </details>
+
+      <!-- CORS / Proxy Settings -->
+      <details id="proxyDetails">
+        <summary>API &amp; CORS Proxy Settings</summary>
+        <div class="details-body">
+          <p class="hint">
+            <code>quack.duckduckgo.com</code> only allows browser requests from
+            <code>https://duckduckgo.com</code>. When hosting on GitHub Pages or
+            another domain, enter your CORS proxy base URL (e.g.
+            <code>https://your-worker.workers.dev</code>). Leave blank for
+            direct requests.
+          </p>
+          <label for="proxyInput">Proxy Base URL (saved in cookie)</label>
+          <input
+            id="proxyInput"
+            class="standalone-input"
+            type="url"
+            placeholder="https://your-worker.workers.dev"
+          />
+          <button type="button" id="saveProxyBtn" class="btn-secondary">
+            Save Proxy Setting
+          </button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const DDG_ORIGIN = "https://quack.duckduckgo.com";
+      const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
+      const COOKIES = {
+        user: "ddg_email_user",
+        token: "ddg_email_token",
+        alias: "ddg_email_alias",
+        history: "ddg_email_history",
+        proxy: "ddg_email_proxy"
+      };
+
+      const el = {
+        stepUsername: document.getElementById("stepUsername"),
+        stepOtp: document.getElementById("stepOtp"),
+        dashboardSection: document.getElementById("dashboardSection"),
+        usernameForm: document.getElementById("usernameForm"),
+        usernameInput: document.getElementById("usernameInput"),
+        sendCodeBtn: document.getElementById("sendCodeBtn"),
+        otpForm: document.getElementById("otpForm"),
+        otpInput: document.getElementById("otpInput"),
+        verifyOtpBtn: document.getElementById("verifyOtpBtn"),
+        resendOtpBtn: document.getElementById("resendOtpBtn"),
+        backToUserBtn: document.getElementById("backToUserBtn"),
+        personalAddress: document.getElementById("personalAddress"),
+        privateAddress: document.getElementById("privateAddress"),
+        generateAliasBtn: document.getElementById("generateAliasBtn"),
+        refreshDashBtn: document.getElementById("refreshDashBtn"),
+        logoutBtn: document.getElementById("logoutBtn"),
+        historyDetails: document.getElementById("historyDetails"),
+        historyList: document.getElementById("historyList"),
+        statusBox: document.getElementById("statusBox"),
+        cookieBadge: document.getElementById("cookieBadge"),
+        manualTokenDetails: document.getElementById("manualTokenDetails"),
+        manualTokenForm: document.getElementById("manualTokenForm"),
+        manualUserInput: document.getElementById("manualUserInput"),
+        manualTokenInput: document.getElementById("manualTokenInput"),
+        proxyInput: document.getElementById("proxyInput"),
+        saveProxyBtn: document.getElementById("saveProxyBtn")
+      };
+
+      let pendingUsername = "";
+
+      // --- Cookie Helpers ---
+      function setCookie(name, value, maxAge = COOKIE_MAX_AGE) {
+        const secure = location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(
+          value
+        )}; max-age=${maxAge}; path=/; SameSite=Lax${secure}`;
+      }
+
+      function getCookie(name) {
+        const prefix = encodeURIComponent(name) + "=";
+        const parts = document.cookie.split("; ");
+        for (const part of parts) {
+          if (part.startsWith(prefix)) {
+            return decodeURIComponent(part.slice(prefix.length));
+          }
+        }
+        return "";
+      }
+
+      function deleteCookie(name) {
+        setCookie(name, "", 0);
+      }
+
+      function getHistory() {
+        try {
+          const raw = getCookie(COOKIES.history);
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }
+
+      function addToHistory(alias) {
+        if (!alias) return;
+        const full = alias.includes("@") ? alias : `${alias}@duck.com`;
+        const list = [full, ...getHistory().filter((x) => x !== full)].slice(0, 8);
+        setCookie(COOKIES.history, JSON.stringify(list));
+        renderHistory();
+      }
+
+      function renderHistory() {
+        const list = getHistory();
+        el.historyList.innerHTML = "";
+        if (!list.length) {
+          el.historyDetails.classList.add("hidden");
+          return;
+        }
+        el.historyDetails.classList.remove("hidden");
+        for (const addr of list) {
+          const li = document.createElement("li");
+          li.className = "history-item";
+          const span = document.createElement("span");
+          span.textContent = addr;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "copy-btn";
+          btn.textContent = "Copy";
+          btn.addEventListener("click", () => copyText(addr, btn));
+          li.append(span, btn);
+          el.historyList.appendChild(li);
+        }
+      }
+
+      // --- UI Helpers ---
+      function showStatus(msg, type = "info") {
+        el.statusBox.textContent = msg;
+        el.statusBox.className = `status show ${type}`;
+      }
+
+      function clearStatus() {
+        el.statusBox.textContent = "";
+        el.statusBox.className = "status";
+      }
+
+      function normalizeUsername(raw) {
+        return raw.trim().toLowerCase().replace(/@duck\.com$/i, "");
+      }
+
+      function getApiBase() {
+        const proxy = getCookie(COOKIES.proxy).trim().replace(/\/+$/, "");
+        return proxy || DDG_ORIGIN;
+      }
+
+      async function apiFetch(path, options = {}) {
+        const url = `${getApiBase()}${path}`;
+        try {
+          const res = await fetch(url, options);
+          let data = null;
+          const text = await res.text();
+          try {
+            data = text ? JSON.parse(text) : {};
+          } catch {
+            data = { raw: text };
+          }
+          if (!res.ok) {
+            const errMsg =
+              data?.error || data?.message || `HTTP ${res.status} ${res.statusText}`;
+            throw new Error(errMsg);
+          }
+          return data;
+        } catch (err) {
+          if (err instanceof TypeError && err.message.includes("fetch")) {
+            throw new Error(
+              "Network/CORS error: quack.duckduckgo.com blocks cross-origin requests from non-duckduckgo.com domains. Configure a CORS Proxy URL under 'API & CORS Proxy Settings' below."
+            );
+          }
+          throw err;
+        }
+      }
+
+      async function copyText(text, btn) {
+        if (!text || text === "Loading...") return;
+        try {
+          await navigator.clipboard.writeText(text);
+          const old = btn.textContent;
+          btn.textContent = "Copied!";
+          setTimeout(() => {
+            btn.textContent = old;
+          }, 1400);
+        } catch {
+          showStatus(`Copy failed. Address: ${text}`, "error");
+        }
+      }
+
+      function showView(view) {
+        el.stepUsername.classList.add("hidden");
+        el.stepOtp.classList.add("hidden");
+        el.dashboardSection.classList.add("hidden");
+
+        if (view === "username") {
+          el.stepUsername.classList.remove("hidden");
+          el.cookieBadge.classList.add("hidden");
+          el.manualTokenDetails.classList.remove("hidden");
+        } else if (view === "otp") {
+          el.stepOtp.classList.remove("hidden");
+          el.cookieBadge.classList.add("hidden");
+        } else if (view === "dashboard") {
+          el.dashboardSection.classList.remove("hidden");
+          el.cookieBadge.classList.remove("hidden");
+          el.manualTokenDetails.classList.add("hidden");
+        }
+      }
+
+      function renderDashboard() {
+        const user = getCookie(COOKIES.user);
+        const alias = getCookie(COOKIES.alias);
+        el.personalAddress.textContent = user ? `${user}@duck.com` : "";
+        el.privateAddress.textContent = alias ? `${alias}@duck.com` : "Tap Generate";
+        renderHistory();
+        showView("dashboard");
+      }
+
+      // --- API Actions ---
+      async function sendLoginLink(user) {
+        const params = new URLSearchParams({ user });
+        await apiFetch(`/api/auth/loginlink?${params.toString()}`, {
+          method: "GET"
+        });
+      }
+
+      async function verifyOtpAndLogin(user, otp) {
+        const params = new URLSearchParams({ user, otp: otp.trim() });
+        const loginData = await apiFetch(`/api/auth/login?${params.toString()}`, {
+          method: "GET"
+        });
+
+        const exchangeToken = loginData?.token;
+        if (!exchangeToken) {
+          throw new Error("Login succeeded but no auth token was returned.");
+        }
+
+        const dashData = await apiFetch("/api/email/dashboard", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${exchangeToken}` }
+        });
+
+        const finalUser = dashData?.user?.username || user;
+        const accessToken = dashData?.user?.access_token || exchangeToken;
+        const nextAlias = dashData?.user?.next_alias || "";
+
+        setCookie(COOKIES.user, finalUser);
+        setCookie(COOKIES.token, accessToken);
+        if (nextAlias) {
+          setCookie(COOKIES.alias, nextAlias);
+          addToHistory(nextAlias);
+        }
+      }
+
+      async function generateNewAlias() {
+        const token = getCookie(COOKIES.token);
+        if (!token) {
+          showStatus("Missing auth token. Please sign in again.", "error");
+          showView("username");
+          return;
+        }
+        const data = await apiFetch("/api/email/addresses", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const address = data?.address;
+        if (!address || !/^[a-z0-9-]+$/.test(address)) {
+          throw new Error("Invalid alias returned by server.");
+        }
+        setCookie(COOKIES.alias, address);
+        addToHistory(address);
+        renderDashboard();
+      }
+
+      async function refreshDashboard() {
+        const token = getCookie(COOKIES.token);
+        if (!token) return;
+        const dashData = await apiFetch("/api/email/dashboard", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (dashData?.user?.username) {
+          setCookie(COOKIES.user, dashData.user.username);
+        }
+        if (dashData?.user?.next_alias) {
+          setCookie(COOKIES.alias, dashData.user.next_alias);
+        }
+        renderDashboard();
+      }
+
+      // --- Event Listeners ---
+      el.usernameForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearStatus();
+        const user = normalizeUsername(el.usernameInput.value);
+        if (!/^[a-z0-9_]+$/.test(user)) {
+          showStatus("Enter a valid @duck.com username (letters, numbers, _).", "error");
+          return;
+        }
+        pendingUsername = user;
+        el.sendCodeBtn.disabled = true;
+        el.sendCodeBtn.textContent = "Sending...";
+        try {
+          await sendLoginLink(user);
+          showView("otp");
+          el.otpInput.focus();
+          showStatus(
+            `Passphrase email sent for ${user}@duck.com. Check your inbox.`,
+            "info"
+          );
+        } catch (err) {
+          showStatus(err.message, "error");
+        } finally {
+          el.sendCodeBtn.disabled = false;
+          el.sendCodeBtn.textContent = "Send Login Passphrase";
+        }
+      });
+
+      el.otpForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearStatus();
+        const otp = el.otpInput.value.trim();
+        if (!otp) return;
+        el.verifyOtpBtn.disabled = true;
+        el.verifyOtpBtn.textContent = "Verifying...";
+        try {
+          await verifyOtpAndLogin(pendingUsername, otp);
+          el.otpInput.value = "";
+          renderDashboard();
+          showStatus("Signed in! Session saved in cookies.", "success");
+        } catch (err) {
+          showStatus(err.message, "error");
+        } finally {
+          el.verifyOtpBtn.disabled = false;
+          el.verifyOtpBtn.textContent = "Verify & Sign In";
+        }
+      });
+
+      el.resendOtpBtn.addEventListener("click", async () => {
+        if (!pendingUsername) return;
+        clearStatus();
+        el.resendOtpBtn.disabled = true;
+        try {
+          await sendLoginLink(pendingUsername);
+          showStatus("Passphrase email resent.", "info");
+        } catch (err) {
+          showStatus(err.message, "error");
+        } finally {
+          el.resendOtpBtn.disabled = false;
+        }
+      });
+
+      el.backToUserBtn.addEventListener("click", () => {
+        clearStatus();
+        showView("username");
+      });
+
+      el.generateAliasBtn.addEventListener("click", async () => {
+        clearStatus();
+        el.generateAliasBtn.disabled = true;
+        el.generateAliasBtn.textContent = "Generating...";
+        try {
+          await generateNewAlias();
+          showStatus("Generated new private Duck Address!", "success");
+        } catch (err) {
+          showStatus(err.message, "error");
+        } finally {
+          el.generateAliasBtn.disabled = false;
+          el.generateAliasBtn.textContent = "Generate New Private Address";
+        }
+      });
+
+      el.refreshDashBtn.addEventListener("click", async () => {
+        clearStatus();
+        el.refreshDashBtn.disabled = true;
+        try {
+          await refreshDashboard();
+          showStatus("Dashboard synced.", "success");
+        } catch (err) {
+          showStatus(err.message, "error");
+        } finally {
+          el.refreshDashBtn.disabled = false;
+        }
+      });
+
+      el.logoutBtn.addEventListener("click", () => {
+        deleteCookie(COOKIES.user);
+        deleteCookie(COOKIES.token);
+        deleteCookie(COOKIES.alias);
+        deleteCookie(COOKIES.history);
+        clearStatus();
+        showView("username");
+        showStatus("Signed out and cleared auth cookies.", "info");
+      });
+
+      el.manualTokenForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearStatus();
+        const user = normalizeUsername(el.manualUserInput.value);
+        const token = el.manualTokenInput.value.trim();
+        if (!/^[a-z0-9_]+$/.test(user) || !token) {
+          showStatus("Enter a valid username and token.", "error");
+          return;
+        }
+        setCookie(COOKIES.user, user);
+        setCookie(COOKIES.token, token);
+        el.manualTokenInput.value = "";
+        renderDashboard();
+        showStatus("Credentials saved to cookies.", "success");
+        try {
+          await refreshDashboard();
+        } catch {
+          // Keep saved token even if offline/CORS
+        }
+      });
+
+      el.saveProxyBtn.addEventListener("click", () => {
+        const val = el.proxyInput.value.trim().replace(/\/+$/, "");
+        if (val) {
+          setCookie(COOKIES.proxy, val);
+          showStatus(`Proxy saved in cookie: ${val}`, "success");
+        } else {
+          deleteCookie(COOKIES.proxy);
+          showStatus("Proxy cleared. Using direct quack.duckduckgo.com.", "info");
+        }
+      });
+
+      document.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetId = btn.getAttribute("data-copy");
+          const targetEl = document.getElementById(targetId);
+          copyText(targetEl?.textContent || "", btn);
+        });
+      });
+
+      // --- Init from Cookies ---
+      function init() {
+        el.proxyInput.value = getCookie(COOKIES.proxy);
+        if (location.protocol === "file:") {
+          showStatus(
+            "Opened via file:// — Chrome may not persist cookies across reloads on file://. Host on GitHub Pages or localhost for cookie persistence.",
+            "info"
+          );
+        }
+        const savedUser = getCookie(COOKIES.user);
+        const savedToken = getCookie(COOKIES.token);
+        if (savedUser && savedToken) {
+          renderDashboard();
+        } else {
+          showView("username");
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
