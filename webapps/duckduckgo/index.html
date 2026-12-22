@@ -39,7 +39,7 @@
 
     .container {
       width: 100%;
-      max-width: 440px;
+      max-width: 460px;
     }
 
     .card {
@@ -105,14 +105,15 @@
 
     input[type="text"],
     input[type="password"],
-    input[type="url"] {
+    textarea {
       width: 100%;
       background: transparent;
       border: none;
       color: var(--text);
       padding: 12px 14px;
-      font-size: 1rem;
+      font-size: 0.95rem;
       outline: none;
+      font-family: inherit;
     }
 
     .input-suffix {
@@ -133,10 +134,22 @@
       font-size: 0.95rem;
       outline: none;
       margin-bottom: 14px;
+      font-family: inherit;
     }
 
     .standalone-input:focus {
       border-color: var(--blue);
+    }
+
+    textarea.code-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      min-height: 74px;
+      resize: vertical;
+      background: var(--input-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      margin-bottom: 10px;
     }
 
     button {
@@ -277,7 +290,7 @@
     }
 
     details {
-      margin-top: 18px;
+      margin-top: 16px;
       border-top: 1px solid var(--card-border);
       padding-top: 14px;
     }
@@ -299,7 +312,7 @@
     }
 
     .hint {
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       color: var(--muted);
       margin: 6px 0 12px;
     }
@@ -326,6 +339,18 @@
       font-size: 0.82rem;
     }
 
+    .bookmarklet-link {
+      display: inline-block;
+      margin-bottom: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
     .hidden {
       display: none !important;
     }
@@ -338,6 +363,14 @@
       background: rgba(16, 185, 129, 0.16);
       color: #6ee7b7;
       margin-left: auto;
+      white-space: nowrap;
+    }
+
+    code {
+      background: rgba(255, 255, 255, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.85em;
     }
   </style>
 </head>
@@ -348,15 +381,15 @@
         <div class="logo" aria-hidden="true">🦆</div>
         <div>
           <h1>Email Protection</h1>
-          <p class="subtitle">Compact @duck.com Alias Generator</p>
+          <p class="subtitle">Standalone @duck.com Alias Generator</p>
         </div>
         <span id="cookieBadge" class="pill hidden">Saved in Cookies</span>
       </div>
 
-      <!-- STEP 1: Enter @duck.com username -->
-      <section id="stepUsername">
-        <form id="usernameForm">
-          <label for="usernameInput">Your DuckDuckGo Email</label>
+      <!-- LOGIN VIEW -->
+      <section id="loginSection">
+        <form id="loginForm">
+          <label for="usernameInput">DuckDuckGo Username</label>
           <div class="input-group">
             <input
               id="usernameInput"
@@ -364,47 +397,36 @@
               autocomplete="username"
               autocapitalize="none"
               spellcheck="false"
-              placeholder="username"
-              required
+              placeholder="username (auto-filled if pasting link)"
             />
             <span class="input-suffix">@duck.com</span>
           </div>
-          <button type="submit" id="sendCodeBtn" class="btn-primary">
-            Send Login Passphrase
-          </button>
-        </form>
-      </section>
 
-      <!-- STEP 2: Enter catchphrase / passphrase from email -->
-      <section id="stepOtp" class="hidden">
-        <form id="otpForm">
-          <label for="otpInput">
-            Enter Catchphrase sent to your forwarding email
+          <label for="otpOrLinkInput">
+            Paste Catchphrase OR Login Link from Email
           </label>
           <input
-            id="otpInput"
+            id="otpOrLinkInput"
             class="standalone-input"
             type="text"
             autocapitalize="none"
             spellcheck="false"
-            placeholder="word1 word2 word3 word4"
-            required
+            placeholder="word1 word2 word3 word4  OR  https://duckduckgo.com/email/login?..."
           />
-          <button type="submit" id="verifyOtpBtn" class="btn-primary">
-            Verify &amp; Sign In
+
+          <button type="submit" id="verifyBtn" class="btn-primary">
+            Verify Catchphrase &amp; Save Cookies
           </button>
+
           <div class="btn-row">
-            <button type="button" id="resendOtpBtn" class="btn-secondary">
-              Resend Email
-            </button>
-            <button type="button" id="backToUserBtn" class="btn-secondary">
-              Change User
+            <button type="button" id="sendCodeBtn" class="btn-secondary">
+              Send Catchphrase Email
             </button>
           </div>
         </form>
       </section>
 
-      <!-- STEP 3: Authenticated Dashboard -->
+      <!-- DASHBOARD VIEW -->
       <section id="dashboardSection" class="hidden">
         <div class="address-box">
           <div class="address-label">Personal Duck Address</div>
@@ -419,7 +441,7 @@
         <div class="address-box">
           <div class="address-label">Private Duck Address (Tracker-Free)</div>
           <div class="address-value-row">
-            <span id="privateAddress" class="address-value">Loading...</span>
+            <span id="privateAddress" class="address-value">Tap Generate</span>
             <button type="button" class="copy-btn" data-copy="privateAddress">
               Copy
             </button>
@@ -447,14 +469,36 @@
 
       <div id="statusBox" class="status" role="status" aria-live="polite"></div>
 
-      <!-- Manual Token Login (fallback if user already has token) -->
+      <!-- NO-WORKER BOOKMARKLET HELPER -->
+      <details id="bookmarkletDetails">
+        <summary>Login via DuckDuckGo Tab (No Worker Needed)</summary>
+        <div class="details-body">
+          <p class="hint">
+            Because Chrome blocks direct requests to <code>quack.duckduckgo.com</code>
+            from other websites (CORS), you can use this 1-tap bookmarklet on
+            <code>https://duckduckgo.com/email</code> (or after opening your email
+            login link) to exchange your catchphrase and automatically save the
+            cookies back here:
+          </p>
+          <a id="bookmarkletLink" class="bookmarklet-link" href="#">
+            🦆 Sync DDG Email to Here
+          </a>
+          <textarea id="bookmarkletCode" class="code-box" readonly></textarea>
+          <button type="button" id="copyBookmarkletBtn" class="btn-secondary">
+            Copy Bookmarklet Code
+          </button>
+          <p class="hint" style="margin-top: 10px; margin-bottom: 0;">
+            <strong>On Android Chrome:</strong> Copy the code above, bookmark any
+            page, edit the bookmark URL and paste it. Then open your DuckDuckGo
+            login link in Chrome and run that bookmark from the address bar.
+          </p>
+        </div>
+      </details>
+
+      <!-- MANUAL TOKEN FALLBACK -->
       <details id="manualTokenDetails">
         <summary>Already have an access token?</summary>
         <div class="details-body">
-          <p class="hint">
-            If you already extracted your <code>userName</code> and
-            <code>token</code> (access_token), save them directly into cookies:
-          </p>
           <form id="manualTokenForm">
             <label for="manualUserInput">Username (without @duck.com)</label>
             <input
@@ -480,30 +524,6 @@
           </form>
         </div>
       </details>
-
-      <!-- CORS / Proxy Settings -->
-      <details id="proxyDetails">
-        <summary>API &amp; CORS Proxy Settings</summary>
-        <div class="details-body">
-          <p class="hint">
-            <code>quack.duckduckgo.com</code> only allows browser requests from
-            <code>https://duckduckgo.com</code>. When hosting on GitHub Pages or
-            another domain, enter your CORS proxy base URL (e.g.
-            <code>https://your-worker.workers.dev</code>). Leave blank for
-            direct requests.
-          </p>
-          <label for="proxyInput">Proxy Base URL (saved in cookie)</label>
-          <input
-            id="proxyInput"
-            class="standalone-input"
-            type="url"
-            placeholder="https://your-worker.workers.dev"
-          />
-          <button type="button" id="saveProxyBtn" class="btn-secondary">
-            Save Proxy Setting
-          </button>
-        </div>
-      </details>
     </div>
   </div>
 
@@ -515,22 +535,17 @@
         user: "ddg_email_user",
         token: "ddg_email_token",
         alias: "ddg_email_alias",
-        history: "ddg_email_history",
-        proxy: "ddg_email_proxy"
+        history: "ddg_email_history"
       };
 
       const el = {
-        stepUsername: document.getElementById("stepUsername"),
-        stepOtp: document.getElementById("stepOtp"),
+        loginSection: document.getElementById("loginSection"),
         dashboardSection: document.getElementById("dashboardSection"),
-        usernameForm: document.getElementById("usernameForm"),
+        loginForm: document.getElementById("loginForm"),
         usernameInput: document.getElementById("usernameInput"),
+        otpOrLinkInput: document.getElementById("otpOrLinkInput"),
+        verifyBtn: document.getElementById("verifyBtn"),
         sendCodeBtn: document.getElementById("sendCodeBtn"),
-        otpForm: document.getElementById("otpForm"),
-        otpInput: document.getElementById("otpInput"),
-        verifyOtpBtn: document.getElementById("verifyOtpBtn"),
-        resendOtpBtn: document.getElementById("resendOtpBtn"),
-        backToUserBtn: document.getElementById("backToUserBtn"),
         personalAddress: document.getElementById("personalAddress"),
         privateAddress: document.getElementById("privateAddress"),
         generateAliasBtn: document.getElementById("generateAliasBtn"),
@@ -540,15 +555,15 @@
         historyList: document.getElementById("historyList"),
         statusBox: document.getElementById("statusBox"),
         cookieBadge: document.getElementById("cookieBadge"),
+        bookmarkletDetails: document.getElementById("bookmarkletDetails"),
+        bookmarkletLink: document.getElementById("bookmarkletLink"),
+        bookmarkletCode: document.getElementById("bookmarkletCode"),
+        copyBookmarkletBtn: document.getElementById("copyBookmarkletBtn"),
         manualTokenDetails: document.getElementById("manualTokenDetails"),
         manualTokenForm: document.getElementById("manualTokenForm"),
         manualUserInput: document.getElementById("manualUserInput"),
-        manualTokenInput: document.getElementById("manualTokenInput"),
-        proxyInput: document.getElementById("proxyInput"),
-        saveProxyBtn: document.getElementById("saveProxyBtn")
+        manualTokenInput: document.getElementById("manualTokenInput")
       };
-
-      let pendingUsername = "";
 
       // --- Cookie Helpers ---
       function setCookie(name, value, maxAge = COOKIE_MAX_AGE) {
@@ -614,7 +629,7 @@
         }
       }
 
-      // --- UI Helpers ---
+      // --- UI & Parsing Helpers ---
       function showStatus(msg, type = "info") {
         el.statusBox.textContent = msg;
         el.statusBox.className = `status show ${type}`;
@@ -629,32 +644,49 @@
         return raw.trim().toLowerCase().replace(/@duck\.com$/i, "");
       }
 
-      function getApiBase() {
-        const proxy = getCookie(COOKIES.proxy).trim().replace(/\/+$/, "");
-        return proxy || DDG_ORIGIN;
+      function parseOtpOrLink(rawInput, fallbackUser) {
+        const trimmed = rawInput.trim();
+        if (/^https?:\/\//i.test(trimmed)) {
+          try {
+            const url = new URL(trimmed);
+            const linkUser = normalizeUsername(url.searchParams.get("user") || "");
+            const linkOtp = (url.searchParams.get("otp") || "").trim();
+            return {
+              user: linkUser || fallbackUser,
+              otp: linkOtp
+            };
+          } catch {
+            // Fall through to treating as plain catchphrase
+          }
+        }
+        return {
+          user: fallbackUser,
+          otp: trimmed
+        };
       }
 
       async function apiFetch(path, options = {}) {
-        const url = `${getApiBase()}${path}`;
+        const url = `${DDG_ORIGIN}${path}`;
         try {
           const res = await fetch(url, options);
-          let data = null;
           const text = await res.text();
+          let data = {};
           try {
             data = text ? JSON.parse(text) : {};
           } catch {
             data = { raw: text };
           }
           if (!res.ok) {
-            const errMsg =
-              data?.error || data?.message || `HTTP ${res.status} ${res.statusText}`;
-            throw new Error(errMsg);
+            throw new Error(
+              data?.error || data?.message || `HTTP ${res.status} ${res.statusText}`
+            );
           }
           return data;
         } catch (err) {
-          if (err instanceof TypeError && err.message.includes("fetch")) {
+          if (err instanceof TypeError) {
+            el.bookmarkletDetails.open = true;
             throw new Error(
-              "Network/CORS error: quack.duckduckgo.com blocks cross-origin requests from non-duckduckgo.com domains. Configure a CORS Proxy URL under 'API & CORS Proxy Settings' below."
+              "Blocked by browser CORS policy on quack.duckduckgo.com. Use 'Login via DuckDuckGo Tab (No Worker Needed)' below to verify on duckduckgo.com and auto-save cookies here."
             );
           }
           throw err;
@@ -662,7 +694,7 @@
       }
 
       async function copyText(text, btn) {
-        if (!text || text === "Loading...") return;
+        if (!text || text === "Tap Generate") return;
         try {
           await navigator.clipboard.writeText(text);
           const old = btn.textContent;
@@ -671,26 +703,21 @@
             btn.textContent = old;
           }, 1400);
         } catch {
-          showStatus(`Copy failed. Address: ${text}`, "error");
+          showStatus(`Copy failed. Value: ${text}`, "error");
         }
       }
 
       function showView(view) {
-        el.stepUsername.classList.add("hidden");
-        el.stepOtp.classList.add("hidden");
-        el.dashboardSection.classList.add("hidden");
-
-        if (view === "username") {
-          el.stepUsername.classList.remove("hidden");
-          el.cookieBadge.classList.add("hidden");
-          el.manualTokenDetails.classList.remove("hidden");
-        } else if (view === "otp") {
-          el.stepOtp.classList.remove("hidden");
-          el.cookieBadge.classList.add("hidden");
-        } else if (view === "dashboard") {
+        if (view === "dashboard") {
+          el.loginSection.classList.add("hidden");
           el.dashboardSection.classList.remove("hidden");
           el.cookieBadge.classList.remove("hidden");
           el.manualTokenDetails.classList.add("hidden");
+        } else {
+          el.loginSection.classList.remove("hidden");
+          el.dashboardSection.classList.add("hidden");
+          el.cookieBadge.classList.add("hidden");
+          el.manualTokenDetails.classList.remove("hidden");
         }
       }
 
@@ -703,6 +730,36 @@
         showView("dashboard");
       }
 
+      function buildBookmarklet() {
+        const returnUrl = location.href.split("#")[0];
+        const code = `(async()=>{try{const q=new URLSearchParams(location.search);let u=q.get("user")||"";let o=q.get("otp")||"";if(!u)u=prompt("DuckDuckGo username (without @duck.com):")||"";u=u.trim().toLowerCase().replace(/@duck\\.com$/,"");if(!u)return;if(!o)o=prompt("Paste catchphrase from email (leave blank if already logged in on this tab):")||"";let tok="";if(o.trim()){const r=await fetch("https://quack.duckduckgo.com/api/auth/login?"+new URLSearchParams({user:u,otp:o.trim()}));const d=await r.json();tok=d.token||"";}if(!tok){for(let i=0;i<localStorage.length;i++){const v=localStorage.getItem(localStorage.key(i))||"";const m=v.match(/"(?:access_token|token)"\\s*:\\s*"([a-z0-9]+)"/i);if(m){tok=m[1];break;}}}if(!tok){alert("Could not find token. Paste catchphrase or log in on duckduckgo.com/email first.");return;}const dr=await fetch("https://quack.duckduckgo.com/api/email/dashboard",{headers:{Authorization:"Bearer "+tok}});const dd=await dr.json();const fu=dd?.user?.username||u;const ft=dd?.user?.access_token||tok;const fa=dd?.user?.next_alias||"";location.href=${JSON.stringify(
+          returnUrl
+        )}+"#u="+encodeURIComponent(fu)+"&t="+encodeURIComponent(ft)+"&a="+encodeURIComponent(fa);}catch(e){alert("DDG Sync Error: "+e.message);}})();`;
+        const href = "javascript:" + code;
+        el.bookmarkletLink.href = href;
+        el.bookmarkletCode.value = href;
+      }
+
+      function importFromHashIfPresent() {
+        if (!location.hash || location.hash.length < 2) return false;
+        const params = new URLSearchParams(location.hash.slice(1));
+        const u = normalizeUsername(params.get("u") || "");
+        const t = (params.get("t") || "").trim();
+        const a = (params.get("a") || "").trim();
+        if (u && t) {
+          setCookie(COOKIES.user, u);
+          setCookie(COOKIES.token, t);
+          if (a) {
+            setCookie(COOKIES.alias, a);
+            addToHistory(a);
+          }
+          history.replaceState(null, "", location.pathname + location.search);
+          showStatus("Synced from DuckDuckGo and saved to cookies!", "success");
+          return true;
+        }
+        return false;
+      }
+
       // --- API Actions ---
       async function sendLoginLink(user) {
         const params = new URLSearchParams({ user });
@@ -712,7 +769,7 @@
       }
 
       async function verifyOtpAndLogin(user, otp) {
-        const params = new URLSearchParams({ user, otp: otp.trim() });
+        const params = new URLSearchParams({ user, otp });
         const loginData = await apiFetch(`/api/auth/login?${params.toString()}`, {
           method: "GET"
         });
@@ -743,7 +800,7 @@
         const token = getCookie(COOKIES.token);
         if (!token) {
           showStatus("Missing auth token. Please sign in again.", "error");
-          showView("username");
+          showView("login");
           return;
         }
         const data = await apiFetch("/api/email/addresses", {
@@ -776,70 +833,68 @@
       }
 
       // --- Event Listeners ---
-      el.usernameForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
+      el.otpOrLinkInput.addEventListener("input", () => {
+        const parsed = parseOtpOrLink(
+          el.otpOrLinkInput.value,
+          normalizeUsername(el.usernameInput.value)
+        );
+        if (parsed.user && !el.usernameInput.value.trim()) {
+          el.usernameInput.value = parsed.user;
+        }
+      });
+
+      el.sendCodeBtn.addEventListener("click", async () => {
         clearStatus();
         const user = normalizeUsername(el.usernameInput.value);
         if (!/^[a-z0-9_]+$/.test(user)) {
-          showStatus("Enter a valid @duck.com username (letters, numbers, _).", "error");
+          showStatus("Enter your @duck.com username first.", "error");
           return;
         }
-        pendingUsername = user;
         el.sendCodeBtn.disabled = true;
         el.sendCodeBtn.textContent = "Sending...";
         try {
           await sendLoginLink(user);
-          showView("otp");
-          el.otpInput.focus();
           showStatus(
-            `Passphrase email sent for ${user}@duck.com. Check your inbox.`,
+            `Catchphrase email sent for ${user}@duck.com. Paste the catchphrase or link above.`,
             "info"
           );
         } catch (err) {
           showStatus(err.message, "error");
         } finally {
           el.sendCodeBtn.disabled = false;
-          el.sendCodeBtn.textContent = "Send Login Passphrase";
+          el.sendCodeBtn.textContent = "Send Catchphrase Email";
         }
       });
 
-      el.otpForm.addEventListener("submit", async (e) => {
+      el.loginForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         clearStatus();
-        const otp = el.otpInput.value.trim();
-        if (!otp) return;
-        el.verifyOtpBtn.disabled = true;
-        el.verifyOtpBtn.textContent = "Verifying...";
+        const { user, otp } = parseOtpOrLink(
+          el.otpOrLinkInput.value,
+          normalizeUsername(el.usernameInput.value)
+        );
+        if (!/^[a-z0-9_]+$/.test(user)) {
+          showStatus("Enter your username or paste the full login link from your email.", "error");
+          return;
+        }
+        if (!otp) {
+          showStatus("Paste the catchphrase or login link from your email.", "error");
+          return;
+        }
+        el.usernameInput.value = user;
+        el.verifyBtn.disabled = true;
+        el.verifyBtn.textContent = "Verifying...";
         try {
-          await verifyOtpAndLogin(pendingUsername, otp);
-          el.otpInput.value = "";
+          await verifyOtpAndLogin(user, otp);
+          el.otpOrLinkInput.value = "";
           renderDashboard();
           showStatus("Signed in! Session saved in cookies.", "success");
         } catch (err) {
           showStatus(err.message, "error");
         } finally {
-          el.verifyOtpBtn.disabled = false;
-          el.verifyOtpBtn.textContent = "Verify & Sign In";
+          el.verifyBtn.disabled = false;
+          el.verifyBtn.textContent = "Verify Catchphrase & Save Cookies";
         }
-      });
-
-      el.resendOtpBtn.addEventListener("click", async () => {
-        if (!pendingUsername) return;
-        clearStatus();
-        el.resendOtpBtn.disabled = true;
-        try {
-          await sendLoginLink(pendingUsername);
-          showStatus("Passphrase email resent.", "info");
-        } catch (err) {
-          showStatus(err.message, "error");
-        } finally {
-          el.resendOtpBtn.disabled = false;
-        }
-      });
-
-      el.backToUserBtn.addEventListener("click", () => {
-        clearStatus();
-        showView("username");
       });
 
       el.generateAliasBtn.addEventListener("click", async () => {
@@ -876,7 +931,7 @@
         deleteCookie(COOKIES.alias);
         deleteCookie(COOKIES.history);
         clearStatus();
-        showView("username");
+        showView("login");
         showStatus("Signed out and cleared auth cookies.", "info");
       });
 
@@ -894,22 +949,10 @@
         el.manualTokenInput.value = "";
         renderDashboard();
         showStatus("Credentials saved to cookies.", "success");
-        try {
-          await refreshDashboard();
-        } catch {
-          // Keep saved token even if offline/CORS
-        }
       });
 
-      el.saveProxyBtn.addEventListener("click", () => {
-        const val = el.proxyInput.value.trim().replace(/\/+$/, "");
-        if (val) {
-          setCookie(COOKIES.proxy, val);
-          showStatus(`Proxy saved in cookie: ${val}`, "success");
-        } else {
-          deleteCookie(COOKIES.proxy);
-          showStatus("Proxy cleared. Using direct quack.duckduckgo.com.", "info");
-        }
+      el.copyBookmarkletBtn.addEventListener("click", () => {
+        copyText(el.bookmarkletCode.value, el.copyBookmarkletBtn);
       });
 
       document.querySelectorAll("[data-copy]").forEach((btn) => {
@@ -920,9 +963,9 @@
         });
       });
 
-      // --- Init from Cookies ---
       function init() {
-        el.proxyInput.value = getCookie(COOKIES.proxy);
+        buildBookmarklet();
+        importFromHashIfPresent();
         if (location.protocol === "file:") {
           showStatus(
             "Opened via file:// — Chrome may not persist cookies across reloads on file://. Host on GitHub Pages or localhost for cookie persistence.",
@@ -934,7 +977,7 @@
         if (savedUser && savedToken) {
           renderDashboard();
         } else {
-          showView("username");
+          showView("login");
         }
       }
 
