@@ -81,6 +81,7 @@ if(-not (Test-Path -LiteralPath $aria)){
 $script:files=New-Object System.Collections.ArrayList
 $script:dirs=New-Object System.Collections.ArrayList
 $script:seen=@{}
+$script:unresolved=0
 function Clean($s){ ($s -replace '[\\/:*?"<>|]','_').Trim().TrimEnd('.') }
 
 function Crawl($url,$rel){
@@ -89,15 +90,26 @@ function Crawl($url,$rel){
   Write-Host ('Scanning /'+$rel)
   $base=[uri]$url
   $html=(Invoke-WebRequest -Uri $url -UseBasicParsing).Content
-  $rx=[regex]'(?is)<a\b[^>]*?href\s*=\s*["'']([^"'']+)["''][^>]*>(.*?)</a>'
+  $rx=[regex]'(?is)<(a|button)\b([^>]*)>(.*?)</\1>'
   $pos=0
   foreach($m in $rx.Matches($html)){
     $pre=$html.Substring($pos,$m.Index-$pos); $pos=$m.Index+$m.Length
-    $href=[Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
-    $label=([regex]::Replace($m.Groups[2].Value,'<[^>]+>','')).Trim()
+    $attrs=$m.Groups[2].Value
+    $label=([regex]::Replace($m.Groups[3].Value,'<[^>]+>','')).Trim()
+    $href=$null
+    foreach($an in 'href','data-href','data-url','data-path','data-link','formaction'){
+      $am=[regex]::Match($attrs,'(?i)(?:^|\s)'+$an+'\s*=\s*["'']([^"'']*)["'']')
+      if($am.Success -and $am.Groups[1].Value -and ($am.Groups[1].Value -notmatch '^(#|javascript)')){ $href=[Net.WebUtility]::HtmlDecode($am.Groups[1].Value); break }
+    }
+    if(-not $href){
+      $oc=[regex]::Match($attrs,'(?i)onclick\s*=\s*["'']([^"'']*)["'']')
+      if($oc.Success){ $pm=[regex]::Match($oc.Groups[1].Value,'[''"&quot;]([^''"]*[/?][^''"]*)[''"]'); if($pm.Success){$href=[Net.WebUtility]::HtmlDecode($pm.Groups[1].Value)} }
+    }
+    $isOpen=($label -match '^Open$')
+    if(-not $href){ if($isOpen){$script:unresolved++}; continue }
     $abs=(New-Object System.Uri($base,$href)).AbsoluteUri
     $isFile=($abs -match '/download/')
-    $isDir=((-not $isFile) -and ($label -match '^Open$'))
+    $isDir=((-not $isFile) -and $isOpen)
     if(-not ($isFile -or $isDir)){continue}
     $txt=[Net.WebUtility]::HtmlDecode([regex]::Replace($pre,'<[^>]+>',"`n"))
     $lines=@($txt -split "`n" | ForEach-Object {$_.Trim()} | Where-Object {$_})
@@ -122,6 +134,14 @@ for($k=1;$k -lt $rl.Count;$k++){ if($rl[$k] -like 'Select all in this folder*'){
 if(-not $rootName){ $rootName=Clean ($RootUrl.TrimEnd('/').Split('?')[0].Split('/')[-1]) }
 
 Crawl $RootUrl ''
+if($script:unresolved -gt 0 -or ($dirs.Count -eq 0 -and $rootHtml -match '>\s*Folder\s*<')){
+  $dbg=Join-Path $Base 'debug_page.html'
+  [IO.File]::WriteAllText($dbg,$rootHtml)
+  Write-Host ''
+  Write-Host 'WARNING: some folders could not be opened, so only part of the files will download.'
+  Write-Host ('Page saved for the developer: '+$dbg)
+  Write-Host ''
+}
 if($files.Count -eq 0){
   Write-Host 'No files were found at this link. Check the link and try again.'
   return
@@ -154,13 +174,36 @@ const ALLOWED_HOST = 'evo-megaindex.rerun-improve-mace.workers.dev';
 const $ = id => document.getElementById(id);
 function say(t, cls){ const m=$('msg'); m.textContent=t; m.className=cls||''; }
 
-$('go').onclick = () => {
+const clean = n => n.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().replace(/\.+$/, '');
+
+// Reads the root folder name from the page (needs CORS on the worker, see note below)
+async function getRootName(u) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch(u.href, { signal: ctrl.signal });
+    clearTimeout(t);
+    const html = await r.text();
+    const lines = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+      .replace(/<[^>]+>/g, '\n')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+      .split('\n').map(x => x.trim()).filter(Boolean);
+    const i = lines.findIndex(x => x.startsWith('Select all in this folder'));
+    if (i > 0) return clean(lines[i - 1]);
+  } catch (e) {}
+  return '';
+}
+
+$('go').onclick = async () => {
   const raw = $('url').value.trim();
   let u;
   try { u = new URL(raw); } catch { return say('Please paste a valid link.', 'err'); }
   if (u.protocol !== 'https:') return say('Link must start with https://', 'err');
   if (ALLOWED_HOST && u.hostname !== ALLOWED_HOST) return say('This link is not supported.', 'err');
   if (/['"\r\n]/.test(u.href)) return say('Invalid characters in link.', 'err');
+
+  say('Reading folder name...', '');
+  const rootName = (await getRootName(u)) || clean(u.pathname.replace(/\/+$/, '').split('/').pop()) || 'Download-Folder';
 
   const ps = $('ps').textContent.replace('__URL__', () => u.href);
   const head = [
@@ -179,9 +222,9 @@ $('go').onclick = () => {
   const blob = new Blob([body], { type: 'application/octet-stream' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Download-Folder.bat';
+  a.download = rootName + '.bat';
   document.body.appendChild(a); a.click(); a.remove();
-  say('Done. Open Download-Folder.bat to start.', 'ok');
+  say('Done. Open ' + rootName + '.bat to start.', 'ok');
 };
 </script>
 </body>
