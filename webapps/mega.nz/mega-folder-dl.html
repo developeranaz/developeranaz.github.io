@@ -218,7 +218,7 @@ function Ensure-Dir([string]$Rel) {
     if (-not $Rel) { return }
     $k = $Rel.ToLowerInvariant()
     if ($script:MadeDirs.ContainsKey($k)) { return }
-    New-Item -ItemType Directory -Force -Path (Join-Path $script:Dest ($Rel -replace '/', '\')) | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:EffectiveDest ($Rel -replace '/', '\')) | Out-Null
     $script:MadeDirs[$k] = $true
 }
 function Get-UniquePath([string]$p) {
@@ -257,6 +257,25 @@ try {
     $script:Dest = Join-Path $Base $rootName
     New-Item -ItemType Directory -Force -Path $script:Dest | Out-Null
 
+    # Map a temporary drive letter to avoid Windows 260-char MAX_PATH limits in aria2c/PowerShell
+    $script:SubstDrive = $null
+    $script:EffectiveDest = $script:Dest
+    try {
+        $usedDrives = [IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() }
+        foreach ($c in [char[]]'ZYXWVUTSRQPONMLKJIHGFED') {
+            if ($usedDrives -notcontains [string]$c) {
+                $cand = "$c`:"
+                $null = cmd /c "subst $cand `"$($script:Dest)`"" 2>$null
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath "$cand\")) {
+                    $script:SubstDrive = $cand
+                    $script:EffectiveDest = "$cand\"
+                }
+                break
+            }
+        }
+    } catch {}
+    $ariaDir = if ($script:SubstDrive) { "$($script:SubstDrive)/" } else { $script:Dest }
+
     # ---- Start the download engine (resumable, retries forever) ----
     $ready = $false
     for ($try = 0; $try -lt 5 -and -not $ready; $try++) {
@@ -265,7 +284,7 @@ try {
         $ariaArgs = @(
             '--enable-rpc', "--rpc-listen-port=$port", "--rpc-secret=$($script:Secret)",
             '--rpc-listen-all=false', "--stop-with-process=$PID", '--quiet=true',
-            "`"--dir=$($script:Dest)`"",
+            "`"--dir=$ariaDir`"",
             "-j $ParallelFiles", "-x $ConnPerFile", "-s $ConnPerFile", '-k 1M',
             '--optimize-concurrent-downloads=true', '--disk-cache=32M',
             '--continue=true', '--always-resume=false',
@@ -302,7 +321,18 @@ try {
     $script:stoppedOffset = 0
     $script:completedFiles = 0
     $script:completedBytes = [int64]0
-    $script:failedList = New-Object System.Collections.ArrayList
+    $script:failedItems = New-Object System.Collections.ArrayList
+    $script:MetaByPath = @{}
+
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $urlHash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($RootUrl)))).Replace('-', '').Substring(0, 12)
+    $script:DoneLog = Join-Path $Work "done_$urlHash.txt"
+    $script:DoneSet = @{}
+    if (Test-Path -LiteralPath $script:DoneLog) {
+        foreach ($line in [IO.File]::ReadAllLines($script:DoneLog)) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) { $script:DoneSet[$line] = $true }
+        }
+    }
     $seenPages[$RootUrl] = $true
     $queue.Add([pscustomobject]@{ Url = $RootUrl; Rel = ''; Attempt = 0; NotBefore = [DateTime]::MinValue })
 
@@ -339,22 +369,46 @@ try {
     }
 
     function Sync-Stopped {
+        $newDone = New-Object System.Collections.ArrayList
         while ($true) {
             $sRes = Invoke-Rpc 'aria2.tellStopped' @($script:stoppedOffset, 200, @('gid', 'status', 'completedLength', 'errorMessage', 'files'))
             $sItems = @()
             if ($sRes.result) { $sItems = @($sRes.result | Where-Object { $_ -ne $null }) }
             if ($sItems.Count -eq 0) { break }
             foreach ($d in $sItems) {
+                $p = ''; if ($d.files -and $d.files[0]) { $p = $d.files[0].path }
+                $uri = ''
+                if ($d.files -and $d.files[0] -and $d.files[0].uris -and $d.files[0].uris[0]) {
+                    $uri = $d.files[0].uris[0].uri
+                }
+                $normP = if ($p) { try { [IO.Path]::GetFullPath($p).ToLowerInvariant() } catch { $p.ToLowerInvariant() } } else { '' }
+                $meta = if ($normP -and $script:MetaByPath.ContainsKey($normP)) { $script:MetaByPath[$normP] } else { $null }
+                if (-not $uri -and $meta) { $uri = $meta.Url }
+
                 if ($d.status -eq 'complete') {
                     $script:completedFiles++
                     $script:completedBytes += [int64]$d.completedLength
+                    if ($uri -and -not $script:DoneSet.ContainsKey($uri)) {
+                        $script:DoneSet[$uri] = $true
+                        [void]$newDone.Add($uri)
+                    }
                 } elseif ($d.status -eq 'error') {
-                    $p = ''; if ($d.files -and $d.files[0]) { $p = $d.files[0].path }
-                    [void]$script:failedList.Add("$p : $($d.errorMessage)")
+                    $relP = if ($meta) { $meta.Rel } else { '' }
+                    $locP = if ($meta) { $meta.LocalPath } else { $p }
+                    [void]$script:failedItems.Add([pscustomobject]@{
+                        Url       = $uri
+                        Rel       = $relP
+                        LocalPath = $locP
+                        Path      = $p
+                        Error     = $d.errorMessage
+                    })
                 }
             }
             $script:stoppedOffset += $sItems.Count
             if ($sItems.Count -lt 200) { break }
+        }
+        if ($newDone.Count -gt 0) {
+            try { [IO.File]::AppendAllLines($script:DoneLog, [string[]]$newDone, (New-Object Text.UTF8Encoding($false))) } catch {}
         }
     }
 
@@ -425,18 +479,18 @@ try {
                 if ($ix -gt 0) { Ensure-Dir $rel.Substring(0, $ix) }
                 $filesFound++
 
-                $localPath = Join-Path $script:Dest ($rel -replace '/', '\')
-                if ((Test-Path -LiteralPath $localPath) -and -not (Test-Path -LiteralPath "$localPath.aria2")) {
+                $localPath = Join-Path $script:EffectiveDest ($rel -replace '/', '\')
+                if ($script:DoneSet.ContainsKey($fi.Url) -and (Test-Path -LiteralPath $localPath) -and -not (Test-Path -LiteralPath "$localPath.aria2")) {
                     try {
                         $len = (Get-Item -LiteralPath $localPath).Length
-                        if ($len -gt 0) {
-                            $script:skippedFiles++
-                            $script:skippedBytes += $len
-                            continue
-                        }
+                        $script:skippedFiles++
+                        $script:skippedBytes += $len
+                        continue
                     } catch {}
                 }
 
+                $normLocal = try { [IO.Path]::GetFullPath($localPath).ToLowerInvariant() } catch { $localPath.ToLowerInvariant() }
+                $script:MetaByPath[$normLocal] = [pscustomobject]@{ Url = $fi.Url; Rel = $rel; LocalPath = $localPath }
                 [void]$calls.Add(@{ methodName = 'aria2.addUri'; params = @("token:$($script:Secret)", @($fi.Url), @{ out = $rel }) })
             }
             if ($calls.Count -gt 0) { Add-Downloads $calls }
@@ -479,7 +533,7 @@ try {
 
             if ($hasConsole) {
                 Write-BarLine 0 $wd 'Checking' $scanPct 'Cyan' "Folders: $pagesDone / $foldersTotal | Files found: $filesFound ($scanState)"
-                Write-BarLine 1 $wd 'Downloaded' $dlPct 'Green' "Files: $doneFiles / $filesFound | $savedStr | Failed: $($script:failedList.Count)"
+                Write-BarLine 1 $wd 'Downloaded' $dlPct 'Green' "Files: $doneFiles / $filesFound | $savedStr | Failed: $($script:failedItems.Count)"
                 Write-BarLine 2 $wd 'Current DL' $curPct 'Yellow' "Active: $($g.numActive) | Waiting: $($g.numWaiting) | Speed: $speed MB/s"
                 Write-PlainLine 3 $wd ''
                 if ($actItems.Count -gt 0) {
@@ -541,12 +595,52 @@ try {
     }
 
     Sync-Stopped
+
+    # ---- Automatic retry pass for failed files ----
+    for ($retryRound = 1; $retryRound -le 2 -and $script:failedItems.Count -gt 0; $retryRound++) {
+        $toRetry = @($script:failedItems | Where-Object { $_.Url })
+        if ($toRetry.Count -eq 0) { break }
+        Write-Host "Retrying $($toRetry.Count) failed file(s) (attempt $retryRound/2)..." -ForegroundColor Yellow
+        $script:failedItems = New-Object System.Collections.ArrayList
+        try { [void](Invoke-Rpc 'aria2.changeGlobalOption' @(@{ 'max-concurrent-downloads' = '4' })) } catch {}
+
+        $retryCalls = New-Object System.Collections.ArrayList
+        foreach ($item in $toRetry) {
+            if ($item.LocalPath) {
+                $cleanBroken = ($retryRound -ge 2) -or ($item.Error -match '416|already exists|cannot resume|checksum|mismatch|File already exists')
+                if ($cleanBroken) {
+                    if (Test-Path -LiteralPath "$($item.LocalPath).aria2") { Remove-Item -LiteralPath "$($item.LocalPath).aria2" -Force -ErrorAction SilentlyContinue }
+                    if (Test-Path -LiteralPath $item.LocalPath) { Remove-Item -LiteralPath $item.LocalPath -Force -ErrorAction SilentlyContinue }
+                }
+            }
+            $outRel = if ($item.Rel) { $item.Rel } else { [IO.Path]::GetFileName($item.Path) }
+            [void]$retryCalls.Add(@{ methodName = 'aria2.addUri'; params = @("token:$($script:Secret)", @($item.Url), @{ out = $outRel; 'max-connection-per-server' = '4'; split = '4' }) })
+        }
+        if ($retryCalls.Count -gt 0) { Add-Downloads $retryCalls }
+
+        $retryIdle = 0
+        while ($true) {
+            Start-Sleep -Milliseconds 500
+            $g = (Invoke-Rpc 'aria2.getGlobalStat' @()).result
+            if (-not $g) { break }
+            Sync-Stopped
+            if ([int]$g.numActive -eq 0 -and [int]$g.numWaiting -eq 0) {
+                $retryIdle++
+                if ($retryIdle -ge 2) { break }
+            } else { $retryIdle = 0 }
+        }
+        Sync-Stopped
+    }
+
     $doneFiles = $script:skippedFiles + $script:completedFiles
     Write-Host "Files found: $filesFound   Downloaded: $doneFiles   Folders scanned: $pagesDone"
-    if ($script:failedList.Count -gt 0) {
+    if ($script:failedItems.Count -gt 0) {
+        $failLines = @($script:failedItems | ForEach-Object { "$($_.Path) : $($_.Error)" })
         $failLog = Join-Path $Base 'failed_downloads.txt'
-        [IO.File]::WriteAllLines($failLog, [string[]]$script:failedList, (New-Object Text.UTF8Encoding($false)))
-        Write-Host "$($script:failedList.Count) file(s) failed. Run this .bat again to retry them. Details: $failLog" -ForegroundColor Yellow
+        [IO.File]::WriteAllLines($failLog, [string[]]$failLines, (New-Object Text.UTF8Encoding($false)))
+        Write-Host "$($script:failedItems.Count) file(s) failed. Run this .bat again to retry them. Details: $failLog" -ForegroundColor Yellow
+        $showMax = [Math]::Min(10, $failLines.Count)
+        for ($f = 0; $f -lt $showMax; $f++) { Write-Host "  - $($failLines[$f])" -ForegroundColor Red }
     } else {
         Write-Host 'All downloads completed.' -ForegroundColor Green
     }
@@ -563,6 +657,9 @@ finally {
         try { [void](Invoke-Rpc 'aria2.forceShutdown' @()) } catch {}
         [void]$ariaProc.WaitForExit(8000)
         if (-not $ariaProc.HasExited) { try { $ariaProc.Kill() } catch {} }
+    }
+    if ($script:SubstDrive) {
+        try { $null = cmd /c "subst $($script:SubstDrive) /D" 2>$null } catch {}
     }
 }
 </script>
