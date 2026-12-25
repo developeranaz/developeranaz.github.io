@@ -13,7 +13,11 @@ main{max-width:640px;margin:0 auto;padding:24px 16px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:20px;margin-bottom:16px}
 h1{font-size:24px;margin:0 0 4px}
 p{color:var(--mu);margin:0 0 12px}
-input{width:100%;padding:12px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font-size:15px}
+input,select{width:100%;padding:12px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font-size:15px}
+label{display:block;font-size:13px;font-weight:600;color:var(--mu);margin:12px 0 6px}
+.trust{margin-top:14px;padding:12px 14px;border-radius:8px;border:1px solid rgba(24,128,56,.3);background:rgba(24,128,56,.08);font-size:13.5px;line-height:1.5;color:var(--tx)}
+.trust b{color:#188038}
+@media(prefers-color-scheme:dark){.trust b{color:#5bb974}}
 button{margin-top:12px;width:100%;padding:12px;border:0;border-radius:8px;background:var(--ac);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
 #msg{margin-top:10px;font-size:14px}
 .err{color:#d93025}.ok{color:#188038}
@@ -29,8 +33,15 @@ ol{color:var(--mu);padding-left:20px;margin:0}
     <h1>Folder Downloader</h1>
     <p>Paste your folder link. You get a .bat file that downloads every file with the exact folder structure.</p>
     <input id="url" type="url" placeholder="https://your-worker.workers.dev/p/XXXX/YYYY" autocomplete="off">
+    <label for="os">System</label>
+    <select id="os">
+      <option value="win64" selected>Windows 64-bit</option>
+    </select>
     <button id="go">Create BAT file</button>
     <div id="msg"></div>
+    <div class="trust">
+      <b>Safe &amp; Trusted — Do Not Panic:</b> This <code>.bat</code> file is completely safe and contains no viruses or malware—you can trust it. Windows may show a warning only because batch scripts are not digitally signed. You can right-click the file and open it in Notepad at any time to read every line of code; it only uses built-in Windows PowerShell and the official open-source <code>aria2</code> downloader to save your files.
+    </div>
   </div>
 
   <div class="card">
