@@ -38,7 +38,7 @@ ol{color:var(--mu);padding-left:20px;margin:0}
       <li>Paste the link and click Create BAT file.</li>
       <li>Open the downloaded .bat file (double-click). If Windows shows a warning, choose More info, then Run anyway.</li>
       <li>The first run sets up the downloader once in a hidden folder. Later runs reuse it.</li>
-      <li>Optionally type a speed limit in MB/s, or press Enter for maximum speed.</li>
+      <li>Downloading starts right away while folders are still being scanned. To pause, close the window. Open the same .bat again later to resume without re-downloading.</li>
       <li>Files are saved in <b>Downloads\Mega Index Cloudflare\(folder name)</b> with the same folders as the server.</li>
     </ol>
   </div>
@@ -50,8 +50,16 @@ ol{color:var(--mu);padding-left:20px;margin:0}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Net.ServicePointManager]::DefaultConnectionLimit = 64
+Add-Type -AssemblyName System.Net.Http
 
 $RootUrl = '__URL__'
+
+# ---- Tuning ----
+$ScanThreads   = 8     # folder pages scanned at the same time
+$ParallelFiles = 16    # files downloaded at the same time
+$ConnPerFile   = 16    # connections per big file
+
 $Base = Join-Path (Join-Path $env:USERPROFILE 'Downloads') 'Mega Index Cloudflare'
 $Work = Join-Path $Base '.downloader'
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
@@ -93,45 +101,87 @@ function Clean-Name([string]$Name) {
     $bad = [IO.Path]::GetInvalidFileNameChars()
     foreach ($ch in $bad) { $Name = $Name.Replace([string]$ch, '_') }
     $Name = $Name.Trim().TrimEnd('.')
-    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -eq '.' -or $Name -eq '..') {
-        return '_unnamed'
-    }
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -eq '.' -or $Name -eq '..') { return '_unnamed' }
     return $Name
 }
 
-function Get-Page([string]$Url) {
-    Write-Host "Scanning: $Url" -ForegroundColor DarkCyan
-    $response = Invoke-WebRequest -Uri $Url -UseBasicParsing
-    if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode) while scanning $Url" }
-    return [string]$response.Content
+function Format-Bytes([int64]$Bytes) {
+    if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
+    if ($Bytes -ge 1KB) { return ('{0:N0} KB' -f ($Bytes / 1KB)) }
+    return "$Bytes B"
 }
 
-$script:Files = New-Object System.Collections.ArrayList
-$script:SeenPages = @{}
-$script:SeenDownloads = @{}
-$script:ScanErrors = New-Object System.Collections.ArrayList
+function Make-Bar([int]$Pct, [int]$Width = 20) {
+    if ($Pct -lt 0) { $Pct = 0 }
+    if ($Pct -gt 100) { $Pct = 100 }
+    $fill = [int][Math]::Round(($Pct * $Width) / 100)
+    if ($fill -gt $Width) { $fill = $Width }
+    return ('#' * $fill) + ('-' * ($Width - $fill))
+}
 
-function Crawl-Folder([string]$Url, [string]$RelativeFolder) {
-    if ($script:SeenPages.ContainsKey($Url)) { return }
-    $script:SeenPages[$Url] = $true
+# ---- HTTP clients ----
+$handler = New-Object System.Net.Http.HttpClientHandler
+$handler.AutomaticDecompression = [Net.DecompressionMethods]'GZip,Deflate'
+$http = New-Object System.Net.Http.HttpClient($handler)
+$http.Timeout = [TimeSpan]::FromSeconds(60)
+[void]$http.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) MegaIndexFolderDownloader')
 
-    try {
-        $html = Get-Page $Url
-    } catch {
-        [void]$script:ScanErrors.Add("Could not scan '$RelativeFolder' : $($_.Exception.Message)")
-        Write-Host "SCAN ERROR: $RelativeFolder - $($_.Exception.Message)" -ForegroundColor Red
-        return
+$rpcHandler = New-Object System.Net.Http.HttpClientHandler
+$rpcHandler.UseProxy = $false
+$rpcHttp = New-Object System.Net.Http.HttpClient($rpcHandler)
+$rpcHttp.Timeout = [TimeSpan]::FromSeconds(60)
+
+function Get-PageSync([string]$Url) {
+    for ($n = 1; ; $n++) {
+        try {
+            $b = $http.GetByteArrayAsync($Url).GetAwaiter().GetResult()
+            return [Text.Encoding]::UTF8.GetString($b)
+        } catch {
+            $msg = $_.Exception.GetBaseException().Message
+            if ($msg -match '\b(400|401|403|404|410)\b' -or $n -ge 60) { throw }
+            Write-Host "Cannot reach the server, retrying in 5 seconds... ($msg)" -ForegroundColor Yellow
+            Start-Sleep -Seconds 5
+        }
     }
+}
 
-    # The actual site uses parent div onclick="navigate('...')" entries.
-    # Folder links contain ?sub=HASH; file links contain /download/HASH.
+# ---- aria2 JSON-RPC ----
+$script:RpcUrl = ''
+$script:Secret = [guid]::NewGuid().ToString('N')
+
+function Send-Rpc([string]$Method, $Params) {
+    $obj = [ordered]@{ jsonrpc = '2.0'; id = 'x'; method = $Method; params = $Params }
+    $body = ConvertTo-Json -InputObject $obj -Depth 8 -Compress
+    $content = New-Object System.Net.Http.StringContent($body, [Text.Encoding]::UTF8, 'application/json')
+    $resp = $rpcHttp.PostAsync($script:RpcUrl, $content).GetAwaiter().GetResult()
+    $txt = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    return ($txt | ConvertFrom-Json)
+}
+
+function Invoke-Rpc([string]$Method, [object[]]$Params) {
+    $all = New-Object System.Collections.ArrayList
+    [void]$all.Add("token:$($script:Secret)")
+    foreach ($p in $Params) { [void]$all.Add($p) }
+    return (Send-Rpc $Method $all)
+}
+
+function Add-Downloads($Calls) {
+    for ($i = 0; $i -lt $Calls.Count; $i += 200) {
+        $end = [Math]::Min($i + 199, $Calls.Count - 1)
+        $chunk = New-Object System.Collections.ArrayList
+        for ($j = $i; $j -le $end; $j++) { [void]$chunk.Add($Calls[$j]) }
+        [void](Send-Rpc 'system.multicall' @(, $chunk))
+    }
+}
+
+# ---- Page parser (same logic as before) ----
+function Parse-Page([string]$html, [string]$Url, [string]$Rel) {
     $listStart = $html.IndexOf('id="itemsList"', [StringComparison]::OrdinalIgnoreCase)
-    if ($listStart -lt 0) {
-        [void]$script:ScanErrors.Add("No itemsList found in '$RelativeFolder' ($Url)")
-        Write-Host "WARNING: Directory listing was not found: $RelativeFolder" -ForegroundColor Yellow
-        return
-    }
+    if ($listStart -lt 0) { return $null }
 
+    $files = New-Object System.Collections.ArrayList
+    $folders = New-Object System.Collections.ArrayList
     $listHtml = $html.Substring($listStart)
     $rowMatches = [regex]::Matches(
         $listHtml,
@@ -140,52 +190,61 @@ function Crawl-Folder([string]$Url, [string]$RelativeFolder) {
 
     for ($i = 0; $i -lt $rowMatches.Count; $i++) {
         $rowMatch = $rowMatches[$i]
-        $segmentStart = $rowMatch.Index
         $segmentEnd = if ($i + 1 -lt $rowMatches.Count) { $rowMatches[$i + 1].Index } else { $listHtml.Length }
-        $rowHtml = $listHtml.Substring($segmentStart, $segmentEnd - $segmentStart)
+        $rowHtml = $listHtml.Substring($rowMatch.Index, $segmentEnd - $rowMatch.Index)
 
         $target = [Net.WebUtility]::HtmlDecode($rowMatch.Groups[1].Value)
         $nameMatch = [regex]::Match($rowHtml, '(?is)<span\b[^>]*>(.*?)</span>')
-        if (-not $nameMatch.Success) {
-            [void]$script:ScanErrors.Add("Could not read item name in '$RelativeFolder' : $target")
-            continue
-        }
+        if (-not $nameMatch.Success) { continue }
 
         $name = [Net.WebUtility]::HtmlDecode(([regex]::Replace($nameMatch.Groups[1].Value, '<[^>]+>', '')).Trim())
         $name = Clean-Name $name
         $absolute = ([uri]::new([uri]$Url, $target)).AbsoluteUri
+        $path = if ($Rel) { "$Rel/$name" } else { $name }
 
         if ($absolute -match '/download/') {
-            if ($script:SeenDownloads.ContainsKey($absolute)) { continue }
-            $script:SeenDownloads[$absolute] = $true
-
-            $relativePath = if ($RelativeFolder) { "$RelativeFolder/$name" } else { $name }
-            [void]$script:Files.Add([pscustomobject]@{
-                Url  = $absolute
-                Path = $relativePath
-            })
+            [void]$files.Add([pscustomobject]@{ Url = $absolute; Path = $path })
         }
         elseif ($absolute -match '[?&]sub=') {
-            $childPath = if ($RelativeFolder) { "$RelativeFolder/$name" } else { $name }
-            Write-Host "  Folder: $childPath" -ForegroundColor Cyan
-            Crawl-Folder -Url $absolute -RelativeFolder $childPath
+            [void]$folders.Add([pscustomobject]@{ Url = $absolute; Path = $path })
         }
+    }
+    return [pscustomobject]@{ Files = $files; Folders = $folders }
+}
+
+$script:MadeDirs = @{}
+$script:UsedPaths = @{}
+function Ensure-Dir([string]$Rel) {
+    if (-not $Rel) { return }
+    $k = $Rel.ToLowerInvariant()
+    if ($script:MadeDirs.ContainsKey($k)) { return }
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:Dest ($Rel -replace '/', '\')) | Out-Null
+    $script:MadeDirs[$k] = $true
+}
+function Get-UniquePath([string]$p) {
+    $k = $p.ToLowerInvariant()
+    if (-not $script:UsedPaths.ContainsKey($k)) { $script:UsedPaths[$k] = $true; return $p }
+    $dir = ''; $leaf = $p
+    $ix = $p.LastIndexOf('/')
+    if ($ix -ge 0) { $dir = $p.Substring(0, $ix + 1); $leaf = $p.Substring($ix + 1) }
+    $ext = [IO.Path]::GetExtension($leaf); $stem = [IO.Path]::GetFileNameWithoutExtension($leaf)
+    for ($n = 2; ; $n++) {
+        $c = "$dir$stem ($n)$ext"; $k = $c.ToLowerInvariant()
+        if (-not $script:UsedPaths.ContainsKey($k)) { $script:UsedPaths[$k] = $true; return $c }
     }
 }
 
+$ariaProc = $null
 try {
     Get-Aria2
 
     Write-Host ''
-    Write-Host 'Reading the complete folder tree...' -ForegroundColor Cyan
-    $rootHtml = Get-Page $RootUrl
+    Write-Host 'Connecting...' -ForegroundColor Cyan
+    $rootHtml = Get-PageSync $RootUrl
 
-    # The root folder name is the first breadcrumb span on the root page.
+    # Root folder name = first breadcrumb span on the root page.
     $rootName = $null
-    $crumb = [regex]::Match(
-        $rootHtml,
-        '(?is)<div class="flex items-center overflow-x-auto[^"]*"[^>]*>(.*?)</div>'
-    )
+    $crumb = [regex]::Match($rootHtml, '(?is)<div class="flex items-center overflow-x-auto[^"]*"[^>]*>(.*?)</div>')
     if ($crumb.Success) {
         $crumbSpan = [regex]::Match($crumb.Groups[1].Value, '(?is)<span\b[^>]*>(.*?)</span>')
         if ($crumbSpan.Success) {
@@ -195,88 +254,316 @@ try {
     if (-not $rootName) { $rootName = 'Mega-Index-Download' }
     $rootName = Clean-Name $rootName
 
-    # Crawl-Folder fetches the root again so every directory uses the same parser.
-    Crawl-Folder -Url $RootUrl -RelativeFolder ''
+    $script:Dest = Join-Path $Base $rootName
+    New-Item -ItemType Directory -Force -Path $script:Dest | Out-Null
+
+    # ---- Start the download engine (resumable, retries forever) ----
+    $ready = $false
+    for ($try = 0; $try -lt 5 -and -not $ready; $try++) {
+        $port = Get-Random -Minimum 49200 -Maximum 65000
+        $script:RpcUrl = "http://127.0.0.1:$port/jsonrpc"
+        $ariaArgs = @(
+            '--enable-rpc', "--rpc-listen-port=$port", "--rpc-secret=$($script:Secret)",
+            '--rpc-listen-all=false', "--stop-with-process=$PID", '--quiet=true',
+            "`"--dir=$($script:Dest)`"",
+            "-j $ParallelFiles", "-x $ConnPerFile", "-s $ConnPerFile", '-k 1M',
+            '--optimize-concurrent-downloads=true', '--disk-cache=32M',
+            '--continue=true', '--always-resume=false',
+            '--auto-file-renaming=false', '--allow-overwrite=false',
+            '--max-tries=0', '--retry-wait=3', '--timeout=30', '--connect-timeout=15',
+            '--max-file-not-found=3', '--auto-save-interval=2',
+            '--file-allocation=none', '--async-dns=false',
+            '--max-download-result=1000000'
+        ) -join ' '
+        $ariaProc = Start-Process -FilePath $Aria -ArgumentList $ariaArgs -NoNewWindow -PassThru
+        for ($w = 0; $w -lt 50; $w++) {
+            if ($ariaProc.HasExited) { break }
+            try { $v = Invoke-Rpc 'aria2.getVersion' @(); if ($v.result) { $ready = $true; break } } catch {}
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $ready) { throw 'Could not start the download engine.' }
 
     Write-Host ''
-    Write-Host "Root folder: $rootName"
-    Write-Host "Files found: $($script:Files.Count)"
-    Write-Host "Folders/pages scanned: $($script:SeenPages.Count)"
+    Write-Host "Saving to: $($script:Dest)" -ForegroundColor Green
+    Write-Host 'Downloads start immediately while folders are still being scanned.'
+    Write-Host 'To pause: close this window or press Ctrl+C. Run the same .bat again to resume where it stopped.' -ForegroundColor Yellow
+    Write-Host ''
 
-    if ($script:ScanErrors.Count -gt 0) {
-        $scanLog = Join-Path $Base 'scan_errors.txt'
-        [IO.File]::WriteAllLines($scanLog, [string[]]$script:ScanErrors, (New-Object Text.UTF8Encoding($false)))
-        Write-Host "WARNING: Some folders could not be scanned. Details: $scanLog" -ForegroundColor Yellow
+    # ---- Scan and download at the same time ----
+    $queue = New-Object System.Collections.Generic.List[object]
+    $inflight = New-Object System.Collections.ArrayList
+    $seenPages = @{}
+    $scanErrors = New-Object System.Collections.ArrayList
+    $pagesDone = 0
+    $filesFound = 0
+    $script:skippedFiles = 0
+    $script:skippedBytes = [int64]0
+    $script:stoppedOffset = 0
+    $script:completedFiles = 0
+    $script:completedBytes = [int64]0
+    $script:failedList = New-Object System.Collections.ArrayList
+    $seenPages[$RootUrl] = $true
+    $queue.Add([pscustomobject]@{ Url = $RootUrl; Rel = ''; Attempt = 0; NotBefore = [DateTime]::MinValue })
+
+    $panelHeight = 9
+    $hasConsole = $true
+    $anchorTop = 0
+    try {
+        $null = [Console]::CursorTop
+        for ($r = 0; $r -lt $panelHeight; $r++) { Write-Host '' }
+        $anchorTop = [Console]::CursorTop - $panelHeight
+        if ($anchorTop -lt 0) { $anchorTop = 0 }
+    } catch {
+        $hasConsole = $false
     }
 
-    if ($script:Files.Count -eq 0) {
+    function Write-BarLine([int]$Row, [int]$Wd, [string]$Label, [int]$Pct, [string]$Color, [string]$Info) {
+        $bar = Make-Bar $Pct 20
+        $pctStr = ('{0,3}%' -f $Pct)
+        $prefix = "  $($Label.PadRight(11)) ["
+        $mid = "] $pctStr | "
+        $avail = $Wd - ($prefix.Length + $bar.Length + $mid.Length)
+        if ($avail -lt 0) { $avail = 0 }
+        $infoText = if ($Info.Length -gt $avail) { $Info.Substring(0, $avail) } else { $Info.PadRight($avail) }
+        [Console]::SetCursorPosition(0, $anchorTop + $Row)
+        Write-Host $prefix -NoNewline
+        Write-Host $bar -ForegroundColor $Color -NoNewline
+        Write-Host ($mid + $infoText) -NoNewline
+    }
+
+    function Write-PlainLine([int]$Row, [int]$Wd, [string]$Text, [string]$Color = 'Gray') {
+        $out = if ($Text.Length -gt $Wd) { $Text.Substring(0, $Wd) } else { $Text.PadRight($Wd) }
+        [Console]::SetCursorPosition(0, $anchorTop + $Row)
+        Write-Host $out -ForegroundColor $Color -NoNewline
+    }
+
+    function Sync-Stopped {
+        while ($true) {
+            $sRes = Invoke-Rpc 'aria2.tellStopped' @($script:stoppedOffset, 200, @('gid', 'status', 'completedLength', 'errorMessage', 'files'))
+            $sItems = @()
+            if ($sRes.result) { $sItems = @($sRes.result | Where-Object { $_ -ne $null }) }
+            if ($sItems.Count -eq 0) { break }
+            foreach ($d in $sItems) {
+                if ($d.status -eq 'complete') {
+                    $script:completedFiles++
+                    $script:completedBytes += [int64]$d.completedLength
+                } elseif ($d.status -eq 'error') {
+                    $p = ''; if ($d.files -and $d.files[0]) { $p = $d.files[0].path }
+                    [void]$script:failedList.Add("$p : $($d.errorMessage)")
+                }
+            }
+            $script:stoppedOffset += $sItems.Count
+            if ($sItems.Count -lt 200) { break }
+        }
+    }
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $lastStatus = -2000
+    $idleChecks = 0
+
+    while ($true) {
+        # start page fetches
+        $now = [DateTime]::UtcNow
+        $i = 0
+        while ($i -lt $queue.Count -and $inflight.Count -lt $ScanThreads) {
+            if ($queue[$i].NotBefore -le $now) {
+                $e = $queue[$i]; $queue.RemoveAt($i)
+                [void]$inflight.Add([pscustomobject]@{ E = $e; T = $http.GetByteArrayAsync($e.Url) })
+            } else { $i++ }
+        }
+
+        # wait for something to finish
+        if ($inflight.Count -gt 0) {
+            $tasks = [System.Threading.Tasks.Task[]]@($inflight | ForEach-Object { $_.T })
+            [void][System.Threading.Tasks.Task]::WaitAny($tasks, 300)
+        } else {
+            Start-Sleep -Milliseconds 300
+        }
+
+        # handle finished pages
+        for ($k = $inflight.Count - 1; $k -ge 0; $k--) {
+            $f = $inflight[$k]
+            if (-not $f.T.IsCompleted) { continue }
+            $inflight.RemoveAt($k)
+            $e = $f.E
+
+            if ($f.T.IsFaulted -or $f.T.IsCanceled) {
+                $msg = if ($f.T.Exception) { $f.T.Exception.GetBaseException().Message } else { 'canceled' }
+                $e.Attempt++
+                if ($e.Attempt -ge 360 -or $msg -match '\b(400|401|403|404|410)\b') {
+                    [void]$scanErrors.Add("Could not scan '$($e.Rel)' ($($e.Url)) : $msg")
+                } else {
+                    $e.NotBefore = [DateTime]::UtcNow.AddSeconds(5)
+                    $queue.Add($e)
+                }
+                continue
+            }
+
+            $html = [Text.Encoding]::UTF8.GetString($f.T.Result)
+            $r = Parse-Page $html $e.Url $e.Rel
+            if (-not $r) {
+                [void]$scanErrors.Add("No itemsList found in '$($e.Rel)' ($($e.Url))")
+                continue
+            }
+            $pagesDone++
+
+            foreach ($fo in $r.Folders) {
+                if ($seenPages.ContainsKey($fo.Url)) { continue }
+                $seenPages[$fo.Url] = $true
+                Ensure-Dir $fo.Path
+                $queue.Add([pscustomobject]@{ Url = $fo.Url; Rel = $fo.Path; Attempt = 0; NotBefore = [DateTime]::MinValue })
+            }
+
+            $calls = New-Object System.Collections.ArrayList
+            foreach ($fi in $r.Files) {
+                if ($script:SeenFiles -eq $null) { $script:SeenFiles = @{} }
+                if ($script:SeenFiles.ContainsKey($fi.Url)) { continue }
+                $script:SeenFiles[$fi.Url] = $true
+                $rel = Get-UniquePath $fi.Path
+                $ix = $rel.LastIndexOf('/')
+                if ($ix -gt 0) { Ensure-Dir $rel.Substring(0, $ix) }
+                $filesFound++
+
+                $localPath = Join-Path $script:Dest ($rel -replace '/', '\')
+                if ((Test-Path -LiteralPath $localPath) -and -not (Test-Path -LiteralPath "$localPath.aria2")) {
+                    try {
+                        $len = (Get-Item -LiteralPath $localPath).Length
+                        if ($len -gt 0) {
+                            $script:skippedFiles++
+                            $script:skippedBytes += $len
+                            continue
+                        }
+                    } catch {}
+                }
+
+                [void]$calls.Add(@{ methodName = 'aria2.addUri'; params = @("token:$($script:Secret)", @($fi.Url), @{ out = $rel }) })
+            }
+            if ($calls.Count -gt 0) { Add-Downloads $calls }
+        }
+
+        $scanning = ($queue.Count -gt 0 -or $inflight.Count -gt 0)
+
+        # progress dashboard
+        if ($sw.ElapsedMilliseconds - $lastStatus -ge 1000 -or -not $scanning) {
+            $lastStatus = $sw.ElapsedMilliseconds
+            $g = (Invoke-Rpc 'aria2.getGlobalStat' @()).result
+            if (-not $g) { throw 'The download engine stopped unexpectedly. Run the .bat again to resume.' }
+            Sync-Stopped
+
+            $actRes = Invoke-Rpc 'aria2.tellActive' @(@('gid', 'totalLength', 'completedLength', 'downloadSpeed', 'files'))
+            $actItems = @()
+            if ($actRes.result) { $actItems = @($actRes.result | Where-Object { $_ -ne $null }) }
+
+            $activeCompleted = [int64]0
+            $activeTotal = [int64]0
+            foreach ($a in $actItems) {
+                $activeCompleted += [int64]$a.completedLength
+                $activeTotal += [int64]$a.totalLength
+            }
+
+            $foldersTotal = $pagesDone + $queue.Count + $inflight.Count
+            $scanPct = if (-not $scanning) { 100 } elseif ($foldersTotal -gt 0) { [Math]::Min(99, [int][Math]::Floor(($pagesDone * 100) / $foldersTotal)) } else { 0 }
+            $scanState = if ($scanning) { 'Scanning...' } else { 'Complete' }
+
+            $doneFiles = $script:skippedFiles + $script:completedFiles
+            $dlPct = if ($filesFound -gt 0) { [int][Math]::Min(100, [Math]::Floor(($doneFiles * 100) / $filesFound)) } else { 0 }
+            $savedStr = Format-Bytes ($script:skippedBytes + $script:completedBytes + $activeCompleted)
+
+            $allDone = (-not $scanning -and [int]$g.numActive -eq 0 -and [int]$g.numWaiting -eq 0)
+            $curPct = if ($activeTotal -gt 0) { [int][Math]::Min(100, [Math]::Floor(($activeCompleted * 100) / $activeTotal)) } elseif ($allDone -and $filesFound -gt 0) { 100 } else { 0 }
+            $speed = '{0:N1}' -f ([double]$g.downloadSpeed / 1MB)
+
+            try { $wd = [Console]::WindowWidth - 1 } catch { $wd = 110 }
+            if ($wd -lt 60) { $wd = 60 }
+
+            if ($hasConsole) {
+                Write-BarLine 0 $wd 'Checking' $scanPct 'Cyan' "Folders: $pagesDone / $foldersTotal | Files found: $filesFound ($scanState)"
+                Write-BarLine 1 $wd 'Downloaded' $dlPct 'Green' "Files: $doneFiles / $filesFound | $savedStr | Failed: $($script:failedList.Count)"
+                Write-BarLine 2 $wd 'Current DL' $curPct 'Yellow' "Active: $($g.numActive) | Waiting: $($g.numWaiting) | Speed: $speed MB/s"
+                Write-PlainLine 3 $wd ''
+                if ($actItems.Count -gt 0) {
+                    Write-PlainLine 4 $wd '  Active downloads:' 'White'
+                    $top = @($actItems | Sort-Object { [int64]$_.downloadSpeed } -Descending | Select-Object -First 4)
+                    for ($r = 0; $r -lt 4; $r++) {
+                        if ($r -lt $top.Count) {
+                            $item = $top[$r]
+                            $fPath = ''
+                            if ($item.files -and $item.files[0] -and $item.files[0].path) {
+                                $fPath = [IO.Path]::GetFileName($item.files[0].path)
+                            }
+                            if (-not $fPath) { $fPath = 'downloading...' }
+                            $fTot = [int64]$item.totalLength
+                            $fDone = [int64]$item.completedLength
+                            $fPct = if ($fTot -gt 0) { [int][Math]::Min(100, [Math]::Floor(($fDone * 100) / $fTot)) } else { 0 }
+                            $fSpd = '{0:N1} MB/s' -f ([double]$item.downloadSpeed / 1MB)
+                            $right = " [$(Make-Bar $fPct 12)] $('{0,3}%' -f $fPct) ($fSpd)"
+                            $nameMax = [Math]::Max(10, $wd - $right.Length - 4)
+                            if ($fPath.Length -gt $nameMax) { $fPath = $fPath.Substring(0, $nameMax - 3) + '...' }
+                            $lineTxt = "  > $($fPath.PadRight($nameMax))$right"
+                            Write-PlainLine (5 + $r) $wd $lineTxt 'Gray'
+                        } else {
+                            Write-PlainLine (5 + $r) $wd ''
+                        }
+                    }
+                } else {
+                    $idleMsg = if ($allDone) { '  All downloads finished.' } else { '  Waiting for downloads...' }
+                    Write-PlainLine 4 $wd $idleMsg 'DarkGray'
+                    for ($r = 5; $r -lt 9; $r++) { Write-PlainLine $r $wd '' }
+                }
+            } else {
+                $line = "Check: $scanPct% ($pagesDone/$foldersTotal) | DL: $dlPct% ($doneFiles/$filesFound, $savedStr) | Cur: $curPct% ($speed MB/s)"
+                if ($line.Length -gt $wd) { $line = $line.Substring(0, $wd) }
+                Write-Host ("`r" + $line.PadRight($wd)) -NoNewline
+            }
+
+            if ($allDone) {
+                $idleChecks++
+                if ($idleChecks -ge 2) { break }
+            } else { $idleChecks = 0 }
+        }
+    }
+    if ($hasConsole) {
+        try { [Console]::SetCursorPosition(0, $anchorTop + $panelHeight) } catch {}
+    } else {
+        Write-Host ''
+    }
+    Write-Host ''
+
+    if ($scanErrors.Count -gt 0) {
+        $scanLog = Join-Path $Base 'scan_errors.txt'
+        [IO.File]::WriteAllLines($scanLog, [string[]]$scanErrors, (New-Object Text.UTF8Encoding($false)))
+        Write-Host "WARNING: Some folders could not be scanned. Run the .bat again. Details: $scanLog" -ForegroundColor Yellow
+    }
+    if ($filesFound -eq 0) {
         Write-Host 'No files were found. Check the link or the server response.' -ForegroundColor Red
         return
     }
 
-    # Sort by relative path so the aria2 input list is deterministic.
-    $sortedFiles = @($script:Files | Sort-Object -Property Path)
-
-    $speedInput = Read-Host 'Maximum speed in MB/s (Enter = unlimited)'
-    $speedLimit = '0'
-    $speedValue = 0.0
-    if ([double]::TryParse($speedInput, [ref]$speedValue) -and $speedValue -gt 0) {
-        $speedLimit = [string]([int][Math]::Max(1, [Math]::Round($speedValue * 1024))) + 'K'
-    }
-
-    $destination = Join-Path $Base $rootName
-    New-Item -ItemType Directory -Force -Path $destination | Out-Null
-
-    # Create all parent folders before starting aria2.
-    foreach ($file in $sortedFiles) {
-        $parentRelative = Split-Path -Path ($file.Path -replace '/', '\') -Parent
-        if ($parentRelative) {
-            $parentFull = Join-Path $destination $parentRelative
-            New-Item -ItemType Directory -Force -Path $parentFull | Out-Null
-        }
-    }
-
-    $inputList = Join-Path $Work 'aria2-list.txt'
-    $listLines = New-Object System.Collections.Generic.List[string]
-    foreach ($file in $sortedFiles) {
-        $safeRelative = $file.Path -replace '\\', '/'
-        $listLines.Add($file.Url)
-        $listLines.Add("  out=$safeRelative")
-    }
-    [IO.File]::WriteAllLines($inputList, $listLines.ToArray(), (New-Object Text.UTF8Encoding($false)))
-
-    Write-Host ''
-    Write-Host "Starting download to: $destination" -ForegroundColor Green
-    Write-Host 'Folder structure will be preserved at every nesting level.'
-    Write-Host ''
-
-    & $Aria -i $inputList `
-        -d $destination `
-        -j 4 -x 8 -s 8 -k 1M `
-        -c `
-        --auto-file-renaming=false `
-        --allow-overwrite=false `
-        "--max-overall-download-limit=$speedLimit" `
-        --summary-interval=0 `
-        --console-log-level=notice `
-        --retry-wait=5 `
-        --max-tries=10 `
-        --file-allocation=none
-
-    $ariaExit = $LASTEXITCODE
-    if ($ariaExit -ne 0) {
-        Write-Host "aria2 finished with exit code $ariaExit. Some downloads may have failed." -ForegroundColor Yellow
-        Write-Host "Run this script again to resume incomplete downloads."
+    Sync-Stopped
+    $doneFiles = $script:skippedFiles + $script:completedFiles
+    Write-Host "Files found: $filesFound   Downloaded: $doneFiles   Folders scanned: $pagesDone"
+    if ($script:failedList.Count -gt 0) {
+        $failLog = Join-Path $Base 'failed_downloads.txt'
+        [IO.File]::WriteAllLines($failLog, [string[]]$script:failedList, (New-Object Text.UTF8Encoding($false)))
+        Write-Host "$($script:failedList.Count) file(s) failed. Run this .bat again to retry them. Details: $failLog" -ForegroundColor Yellow
     } else {
-        Write-Host 'All queued downloads completed.' -ForegroundColor Green
+        Write-Host 'All downloads completed.' -ForegroundColor Green
     }
-
-    Write-Host "Saved to: $destination"
-    Start-Process explorer.exe -ArgumentList "`"$destination`""
+    Write-Host "Saved to: $($script:Dest)"
+    Start-Process explorer.exe -ArgumentList "`"$($script:Dest)`""
 }
 catch {
     Write-Host ''
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'You can run this .bat again. Unfinished files will resume.' -ForegroundColor Yellow
+}
+finally {
+    if ($ariaProc -and -not $ariaProc.HasExited) {
+        try { [void](Invoke-Rpc 'aria2.forceShutdown' @()) } catch {}
+        [void]$ariaProc.WaitForExit(8000)
+        if (-not $ariaProc.HasExited) { try { $ariaProc.Kill() } catch {} }
+    }
 }
 </script>
 
